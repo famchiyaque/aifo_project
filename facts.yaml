@@ -1,0 +1,10 @@
+price_per_kg: 0.19        # CHF per kg of biomass
+L: 0.57                   # share of its value an infested tree loses by staying standing
+S: 130                    # CHF, damage to neighbouring trees if an infested tree stays standing
+F: 80                     # CHF, felling one tree and removing it in time
+K: 351                    # trees the crew can fell, per district file
+M: 60                     # further bore-dust checks, per district file
+district_share: 0.085     # share of infested trees among the district trees (aerial survey)
+bore_dust:
+  sensitivity: 0.67       # Pr(dust found | infested)
+  specificity: 0.92       # Pr(no dust | healthy)
