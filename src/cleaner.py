@@ -33,10 +33,6 @@ For each file:
     d. on felled trees, diameter and height can predict each other; biomass stays the target
 """
 
-# Remove empty categorical data
-# Remove empty boolean data
-# Replace invalid numerical data with series median
-
 normalized_bools = [True, False]
 normalized_crews = ['A', 'B', 'C', 'D']
 normalized_survey_batches = ['1', '2', '3', '4']
@@ -114,7 +110,6 @@ def mark_missing_values(df):
     
     return df
 
-# keep the most complete row when tree_id or location is repeated
 def remove_duplicate_rows(df):
     def keep_most_complete(df, subset):
         numbers = df.select_dtypes("number")
@@ -132,54 +127,31 @@ def remove_duplicate_rows(df):
     same_place = ["east", "north", "altitude_m", "aspect"]
     return keep_most_complete(df, same_place)
 
-# def clean_numeric_series():
-#     print("")
+def usable_values(series, column):
+    low = numeric_ranges[column]["min"]
+    high = numeric_ranges[column]["max"]
+    above_floor = series > low if low == 0 else series >= low
+    return series.notna() & above_floor & (series <= high)
 
-
-def clean_numeric_data(series):
-    print("")
-    series_min = numeric_ranges[series]["min"]
-    series_max = numeric_ranges[series]["max"]
-
-    for index, value in series:
-        if not value:
-
-        # catch values that can't be true, placeholders, outliers, and missing values
-        if value < series_min or value > series_max or not value:
-            # fix mixed up metrics 
-            if series["name"] == "water_deficit_mm" or series["name"] == "diameter_cm" or series["name"] == "height_m":
-                # assume wrong unit was applied
-        # take care of 
-        elif 
-            
-
-    # calculate min and max acceptable value for 
-
-    # possible invalid data: values that can't be true
-    # placeholders like 0 or -999 which mean 'not measured'
-    # missing data/null
-    # mixed units
-    # outliers
-    # for any of these problems, simply replace with 
-
-        
+def estimate_by_regression(df, target, predictor):
+    target_ok = usable_values(df[target], target)
+    predictor_ok = usable_values(df[predictor], predictor)
+    train = target_ok & predictor_ok
+    holes = ~target_ok & predictor_ok
+    if train.sum() < 2 or not holes.any():
+        return df
+    slope, intercept = np.polyfit(df.loc[train, predictor], df.loc[train, target], 1)
+    df.loc[holes, target] = intercept + slope * df.loc[holes, predictor]
+    return df
 
 def replace_invalid_numeric_data(df):
-    # for each series of df, replace invalid data with the median of that column
-
-    for name, series in df.items():
-        # replace only invalid numerical data with median
-        if pd.api.types.is_numeric_dtype(series):
-            if name == "bore_dust" or name == "biomass_kg":
-                pass
-            df[name] = clean_numeric_data(series)
-
+    for column in df.columns:
+        if column == "height_m":
+            df = estimate_by_regression(df, "height_m", "diameter_cm")
     return df
 
 # clean data and write it to new cleaned csv file
 def clean_data(filename):
-    print("")
-    # for each data file clean using all methods and return cleaned df
     df = pd.read_csv(root / "train" / filename)
     df = normalize_data(df)
     df = scale_unit_mistakes(df)
