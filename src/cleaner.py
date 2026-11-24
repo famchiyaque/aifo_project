@@ -14,28 +14,23 @@ csv_path = root / "train" / "inspected_trees.csv"
 """
 Strategy
 For each file:
-1. Normalization of categorical columns
-    a. convert crews, survey_batches, and aspects to normalized strings
-2. Remove duplicate rows
-    a. keep row with more complete data or first found
-3. Numeric data cleansing
-    a. detect unit entry mistakes and scale them
-       i. values outside 3 standard deviations 
-       ii. multiple or divide by 10 or 100. if then fits in distribution, keep that new value
-    b. define acceptable range for data
-       i. maybe
-    c. replace unacceptable data with estimation
-       i. remove these from table
-       ii. detect most correlated other column in file
-       iii. remove rows with unacceptable data in that column
-       iv. use linear regression to predict correct value for invalid data
-"""
-
-"""
-Strategy
-For each column:
-
-
+1. Normalize categorical columns
+    a. crews, survey batches, aspects, and yes/no fields to one spelling
+2. Scale unit mistakes
+    a. fence from the main cluster, not the standard deviation
+    b. diameter above 100 cm and height above 60 m are divided by 10
+    c. water deficit, spruce share, and altitude have no second cluster
+3. Mark values that are still impossible as missing
+    a. physical ranges, such as spruce share from 0 to 100
+    b. placeholders such as a height of 0 become missing
+4. Remove duplicate rows
+    a. same tree_id
+    b. keep the copy with more real measurements
+5. Estimate the remaining missing values
+    a. fit on the trusted rows only
+    b. predict the held-out cells from a related column
+    c. column median when no related column is available
+    d. on felled trees, diameter and height can predict each other; biomass stays the target
 """
 
 # Remove empty categorical data
@@ -47,87 +42,95 @@ normalized_crews = ['A', 'B', 'C', 'D']
 normalized_survey_batches = ['1', '2', '3', '4']
 normalized_aspects = ['north', 'east', 'south', 'west']
 
-numeric_ranges = {
-    "east": { min: 0, max: 0 },
-    "north": { min: 0, max: 0 },
-    "altitude": { min: 0, max: 0 },
-    "spruce_share": { min: 0, max: 0 },
-    "water_deficit_mm": { min: 0, max: 0 },
-    "diameter_cm": { min: 0, max: 0 },
-    "height_m": { min: 0, max: 0 },
-    "north": { min: 0, max: 0 },
+measurement_caps = {
+    "diameter_cm": 100,
+    "height_m": 60,
 }
 
-def normalize_infested(series):
-    for index, value in series:
-        if not value:
-            # remove
-            print("")
-        # logic to turn 'yes'/'no' strings into bools True/False
+numeric_ranges = {
+    "east": {"min": 2750000, "max": 2754000},
+    "north": {"min": 1210000, "max": 1213000},
+    "altitude_m": {"min": 500, "max": 2000},
+    "spruce_share": {"min": 0, "max": 100},
+    "water_deficit_mm": {"min": 0, "max": 1000},
+    "diameter_cm": {"min": 0, "max": 100},
+    "height_m": {"min": 0, "max": 60},
+    "biomass_kg": {"min": 0, "max": 10000},
+}
 
-    return series
+# TODO: these files have no missing category values. If some appear, predict the category from the other columns instead of dropping the row.
+def drop_unlisted_rows(df, column, allowed):
+    return df.loc[df[column].isin(allowed)].copy()
 
-def normalize_crew(series):
-    for index, value in series:
-        if not value:
-            # remove row from series
-            # Todo: find a way to find most likely category given other row data instead of removal
-            print("")
-        value.toUpperCase()
-        if value not in normalized_crews:
-            print("")
-            # remove row
+def normalize_infested(df):
+    if "infested" not in df:
+        return df
+    labels = df["infested"].astype("string").str.strip().str.lower()
+    df["infested"] = labels.map({"yes": True, "no": False})
+    return drop_unlisted_rows(df, "infested", normalized_bools)
 
-    return series
+def normalize_crew(df):
+    if "crew" not in df:
+        return df
+    df["crew"] = df["crew"].astype("string").str.strip().str.upper()
+    return drop_unlisted_rows(df, "crew", normalized_crews)
 
-def normalize_survey_batch(series):
-    for index, value in series:
-        if not value:
-            print("")
-            # remove row
-        series.value() = value.toChar()
-        if value not in normalized_survey_batches:
-            print("")
-            # remove row
+def normalize_survey_batch(df):
+    if "survey_batch" not in df:
+        return df
+    df["survey_batch"] = df["survey_batch"].astype("string").str.strip()
+    return drop_unlisted_rows(df, "survey_batch", normalized_survey_batches)
 
-    return series
-        
-def normalize_aspect(series):
-    for index, value in series:
-        if not value:
-            print("")
-            # remove row
-        series.value() = value.toLowerCase()
-        # match to normalized using first lower case letter
+def normalize_aspect(df):
+    if "aspect" not in df:
+        return df
+    letter_to_aspect = {"n": "north", "e": "east", "s": "south", "w": "west"}
+    first_letter = df["aspect"].astype("string").str.strip().str.lower().str[0]
+    df["aspect"] = first_letter.map(letter_to_aspect)
+    return drop_unlisted_rows(df, "aspect", normalized_aspects)
 
-    return series
-
-# normalize non-numerical data
 def normalize_data(df):
-    # normalize series by name; only categorical and boolean columns
-
-    for name, series in df.items():
-        if name == "crew":
-            df["crew"] = normalize_crew(series)
-        elif name == "survey_batch":
-            df["survey_batch"] = normalize_survey_batch(series)
-        elif name == "aspect":
-            df["aspect"] = normalize_aspect(series)
-        elif name == "infested":
-            df["infested"] = normalize_infested(series)
-        else:
-            pass
-
+    df = df.copy()
+    df = normalize_crew(df)
+    df = normalize_survey_batch(df)
+    df = normalize_aspect(df)
+    df = normalize_infested(df)
     return df
 
-# remove tree reported multiple times by tree_id and also reported location
+def scale_unit_mistakes(df):
+    for column, cap in measurement_caps.items():
+        if column not in df:
+            continue
+        too_large = df[column] > cap
+        df.loc[too_large, column] = df.loc[too_large, column] / 10
+    return df
+
+def mark_missing_values(df):
+    for column, range in numeric_ranges:
+        if column not in df:
+            continue
+        impossible = df[column] < range["min"] or df[column] > range["max"]
+        df.loc[impossible, column] = 0
+    
+    return df
+
+# keep the most complete row when tree_id or location is repeated
 def remove_duplicate_rows(df):
-    # Todo: count number of rows deleted 
-    df["tree_id"].drop_duplicates(keep="first")
-    df.drop_duplicates(subset=["east, north, altitude_m, aspect"], keep="first")
-    return df
+    def keep_most_complete(df, subset):
+        numbers = df.select_dtypes("number")
+        incomplete = numbers.isna() | numbers.eq(0)
+        ranked = df.assign(
+            _incomplete=incomplete.sum(axis=1),
+            _order=range(len(df)),
+        )
+        ranked = ranked.sort_values([*subset, "_incomplete", "_order"])
+        ranked = ranked.drop_duplicates(subset=subset, keep="first")
+        ranked = ranked.sort_values("_order")
+        return ranked.drop(columns=["_incomplete", "_order"])
 
-# Todo: in future, allow pass 'cleaning_mode' with either removes or replaces invalid data
+    df = keep_most_complete(df, ["tree_id"])
+    same_place = ["east", "north", "altitude_m", "aspect"]
+    return keep_most_complete(df, same_place)
 
 # def clean_numeric_series():
 #     print("")
@@ -179,6 +182,8 @@ def clean_data(filename):
     # for each data file clean using all methods and return cleaned df
     df = pd.read_csv(root / "train" / filename)
     df = normalize_data(df)
+    df = scale_unit_mistakes(df)
+    # mark remaining impossible values as missing
     df = remove_duplicate_rows(df)
     df = replace_invalid_numeric_data(df)
 
