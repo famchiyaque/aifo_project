@@ -10,6 +10,7 @@ from pathlib import Path
 # path to the team13 root
 root = Path(__file__).resolve().parent.parent
 csv_path = root / "train" / "inspected_trees.csv"
+cleaned_dir = root / "cleaned"
 
 """
 Strategy
@@ -102,11 +103,11 @@ def scale_unit_mistakes(df):
     return df
 
 def mark_missing_values(df):
-    for column, range in numeric_ranges:
+    for column, limits in numeric_ranges.items():
         if column not in df:
             continue
-        impossible = df[column] < range["min"] or df[column] > range["max"]
-        df.loc[impossible, column] = 0
+        impossible = (df[column] < limits["min"]) | (df[column] > limits["max"])
+        df.loc[impossible, column] = np.nan
     
     return df
 
@@ -155,15 +156,16 @@ def clean_data(filename):
     df = pd.read_csv(root / "train" / filename)
     df = normalize_data(df)
     df = scale_unit_mistakes(df)
-    # mark remaining impossible values as missing
+    df = mark_missing_values(df)
     df = remove_duplicate_rows(df)
     df = replace_invalid_numeric_data(df)
 
     return df
 
 def write_clean_data(data, filename):
-    print("")
-    # should take in clean dataframes and write it to train/cleaned/filename.csv as csv file
+    cleaned_dir.mkdir(exist_ok=True)
+    data.to_csv(cleaned_dir / filename, index=False)
+    print(f"wrote {len(data)} rows to {cleaned_dir / filename}")
 
 
 def main():
@@ -172,3 +174,7 @@ def main():
     for file in files:
         cleaned_data = clean_data(file)
         write_clean_data(cleaned_data, file)
+
+
+if __name__ == "__main__":
+    main()
