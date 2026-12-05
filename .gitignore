@@ -1,1 +1,10 @@
 work/
+src/__pycache__/
+
+# virtual environment
+.venv/
+venv/
+
+# python caches
+__pycache__/
+*.py[cod]
