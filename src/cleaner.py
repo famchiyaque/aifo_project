@@ -20,6 +20,7 @@ For each file:
 2. Scale unit mistakes
     a. fence from the main cluster, not the standard deviation
     b. diameter above 100 cm and height above 60 m are divided by 10
+       diameter and height above 0 but below 10 are multiplied by 10
     c. water deficit, spruce share, and altitude have no second cluster
 3. Mark values that are still impossible as missing
     a. physical ranges, such as spruce share from 0 to 100
@@ -42,6 +43,12 @@ normalized_aspects = ['north', 'east', 'south', 'west']
 measurement_caps = {
     "diameter_cm": 100,
     "height_m": 60,
+}
+
+# values below the floor (but above 0) are the opposite unit mistake and are multiplied by 10
+measurement_floors = {
+    "diameter_cm": 10,
+    "height_m": 10,
 }
 
 # never estimated: biomass is the target we predict; bore_dust is mostly missing (not measured on most trees)
@@ -103,6 +110,12 @@ def scale_unit_mistakes(df):
             continue
         too_large = df[column] > cap
         df.loc[too_large, column] = df.loc[too_large, column] / 10
+    for column, floor in measurement_floors.items():
+        if column not in df:
+            continue
+        # above 0: a 0 is a placeholder, handled later
+        too_small = (df[column] > 0) & (df[column] < floor)
+        df.loc[too_small, column] = df.loc[too_small, column] * 10
     return df
 
 def mark_missing_values(df):
