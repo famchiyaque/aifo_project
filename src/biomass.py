@@ -60,16 +60,25 @@ def get_forest_features(df, site_columns=()):
     return add_site_columns(df[INPUTS].copy(), df, site_columns)
 
 
-def get_cv_splitter(n_splits=5):
+N_REPEATS = 10
+
+
+def get_cv_splitter(n_splits=5, seed=0):
     # same seed -> every call gets exactly the same folds, so comparisons are fair
-    return KFold(n_splits=n_splits, shuffle=True, random_state=0)
+    return KFold(n_splits=n_splits, shuffle=True, random_state=seed)
 
 
-def cross_validate_rmse(df, site_columns=(), n_splits=5):
+def repeated_cv_rmse(cv_function, n_repeats=N_REPEATS):
+    # runs the 5-fold CV n_repeats times, each time with a different shuffle (seed 0, 1, 2, ...)
+    # returns the mean RMSE of every run. Every model gets the same seeds, so the same folds in each run.
+    return np.array([cv_function(seed).mean() for seed in range(n_repeats)])
+
+
+def cross_validate_rmse(df, site_columns=(), n_splits=5, seed=0):
     # RMSE in kg of the log model on each validation fold (5-fold CV on the training data)
     features = get_log_columns(df, site_columns)
     input_columns = [c for c in features.columns if c != "log_biomass"]
-    cv = get_cv_splitter(n_splits)
+    cv = get_cv_splitter(n_splits, seed)
     fold_rmses = []
     for train_index, validation_index in cv.split(features):
         model = get_linear_model(features.iloc[train_index], input_columns, "log_biomass")
@@ -129,9 +138,9 @@ def plot_site_property_comparison(results, best_columns):
     fig.savefig(figures_dir / "site_property_cv_rmse.png", dpi=150)
 
 
-def cross_validate_baseline_rmse(df, n_splits=5):
+def cross_validate_baseline_rmse(df, n_splits=5, seed=0):
     # baseline: every validation tree is predicted with the mean biomass of the training part of the fold
-    cv = get_cv_splitter(n_splits)
+    cv = get_cv_splitter(n_splits, seed)
     fold_rmses = []
     for train_index, validation_index in cv.split(df):
         mean_kg = df[TARGET].iloc[train_index].mean()
@@ -142,7 +151,8 @@ def cross_validate_baseline_rmse(df, n_splits=5):
 
 
 def plot_cv_rmse_comparison(results, title, filename):
-    # same style as the site property figure: dot = mean CV RMSE, bar = std over folds, small dots = single folds
+    # results: one array per model, holding the mean RMSE of each of the repeated 5-fold CV runs
+    # big dot = average of those means, bar = std over the runs, small dots = the single runs
     colors = ["tab:gray", "tab:green", "tab:orange"]
     fig, ax = plt.subplots(figsize=(3 + 1.6 * len(results), 4.5))
     for i, (name, folds) in enumerate(results.items()):
@@ -153,7 +163,7 @@ def plot_cv_rmse_comparison(results, title, filename):
     ax.set_xticks(range(len(results)))
     ax.set_xticklabels(list(results))
     ax.set_xlim(-0.5, len(results) - 0.5)
-    ax.set_ylabel("5-fold CV RMSE (kg)")
+    ax.set_ylabel(f"CV RMSE (kg), {N_REPEATS} runs of 5-fold CV")
     ax.set_title(title)
     fig.tight_layout()
 
@@ -167,10 +177,10 @@ def make_forest():
     return RandomForestRegressor(n_estimators=100, random_state=0, n_jobs=-1)
 
 
-def cross_validate_forest_rmse(df, site_columns=(), n_splits=5):
+def cross_validate_forest_rmse(df, site_columns=(), n_splits=5, seed=0):
     # RMSE in kg of the random forest on each validation fold, same folds as the log model
     features = get_forest_features(df, site_columns)
-    cv = get_cv_splitter(n_splits)
+    cv = get_cv_splitter(n_splits, seed)
     fold_rmses = []
     for train_index, validation_index in cv.split(features):
         forest = make_forest().fit(features.iloc[train_index], df[TARGET].iloc[train_index])
@@ -180,8 +190,9 @@ def cross_validate_forest_rmse(df, site_columns=(), n_splits=5):
     return np.array(fold_rmses)
 
 
-def predict_district_biomass(felled, district, site_columns=()):
-    # fit both models on ALL felled trees, predict the biomass (kg) of every district tree
+def predict_biomass_of_trees(felled, trees, site_columns=()):
+    # fit both models on ALL felled trees, predict the biomass (kg) of any other trees (district or test trees)
+    district = trees
     log_felled = get_log_columns(felled, site_columns)
     log_inputs = [c for c in log_felled.columns if c != "log_biomass"]
     log_model = get_linear_model(log_felled, log_inputs, "log_biomass")
@@ -194,6 +205,50 @@ def predict_district_biomass(felled, district, site_columns=()):
     forest_district = get_forest_features(district, site_columns).reindex(columns=forest_felled.columns, fill_value=0.0)
     forest_predicted = forest.predict(forest_district)
     return log_predicted, forest_predicted
+
+
+def load_price_per_kg():
+    # facts.yaml has plain "key: value  # comment" lines, so the price is read without an extra package
+    for line in (root / "facts.yaml").read_text(encoding="utf-8").splitlines():
+        if line.startswith("price_per_kg:"):
+            return float(line.split(":")[1].split("#")[0])
+    raise ValueError("price_per_kg not found in facts.yaml")
+
+
+def add_biomass_and_value(district, biomass_kg, price_per_kg):
+    # V = biomass x price per kg, for every district tree
+    result = district.copy()
+    result["biomass_kg"] = biomass_kg
+    result["V"] = result["biomass_kg"] * price_per_kg
+    return result
+
+
+def write_district_values(district_with_value):
+    # the two new columns go into the existing cleaned district file (the raw file in train/ is not touched)
+    path = root / "cleaned" / "train" / "district_trees.csv"
+    district_with_value.round({"biomass_kg": 1, "V": 2}).to_csv(path, index=False)
+    print(f"added biomass_kg and V to {len(district_with_value)} rows of {path}")
+
+
+def plot_test_residuals_vs_diameter(train, test, log_predicted, forest_predicted, model_name):
+    # residual = real - predicted (kg) of the test trees, one panel per model, same axes
+    fig, axes = plt.subplots(1, 2, figsize=(12, 4.5), sharex=True, sharey=True)
+    panels = [(model_name, log_predicted, "tab:green"), ("random forest", forest_predicted, "tab:orange")]
+    for ax, (name, predicted, color) in zip(axes, panels):
+        residuals = get_residuals(test[TARGET], predicted)
+        ax.scatter(test["diameter_cm"], residuals, s=12, color=color, alpha=0.7)
+        ax.axhline(0, color="gray", lw=1)
+        ax.axvline(train["diameter_cm"].max(), color="tab:blue", ls="--", lw=1, label="thickest tree in the training data")
+        ax.set_title(f"{name}: test RMSE {np.sqrt(np.mean(residuals ** 2)):.1f} kg")
+        ax.set_xlabel("diameter_cm")
+    axes[0].set_ylabel("residual (kg)")
+    axes[0].legend()
+    fig.suptitle("Test trees: residuals against diameter")
+    fig.tight_layout()
+
+    figures_dir = root / "figures"
+    figures_dir.mkdir(exist_ok=True)
+    fig.savefig(figures_dir / "test_residuals_vs_diameter.png", dpi=150)
 
 
 def plot_predictions_vs_diameter(felled, district, log_predicted, forest_predicted, model_name):
@@ -388,14 +443,16 @@ def main():
     # 4: How well does the model predict unseen trees? Compare with a baseline
     # define cross_validate_baseline_rmse func: same 5 folds as the model, every validation tree gets the mean biomass of the fold's training part
     # the going best model is the log model with best_site_columns: its fold RMSEs come from cross_validate_rmse
-    # print both mean RMSEs and plot them next to each other (plot_baseline_comparison)
-    model_folds = cross_validate_rmse(train, best_site_columns)
-    baseline_folds = cross_validate_baseline_rmse(train)
-    print(f"baseline (mean biomass): mean CV RMSE {baseline_folds.mean():.1f} kg (std over folds {baseline_folds.std():.1f})")
-    print(f"best model so far:       mean CV RMSE {model_folds.mean():.1f} kg (std over folds {model_folds.std():.1f})")
+    # for these model comparisons the 5-fold CV is run 10 times (different shuffle each time, seeds 0-9)
+    # repeated_cv_rmse returns the mean RMSE of every run; we report the average of the 10 means
+    # print both averages and plot them next to each other (plot_cv_rmse_comparison)
+    model_runs = repeated_cv_rmse(lambda seed: cross_validate_rmse(train, best_site_columns, seed=seed))
+    baseline_runs = repeated_cv_rmse(lambda seed: cross_validate_baseline_rmse(train, seed=seed))
+    print(f"baseline (mean biomass): CV RMSE {baseline_runs.mean():.1f} kg (average of {N_REPEATS} runs, std over runs {baseline_runs.std():.1f})")
+    print(f"best model so far:       CV RMSE {model_runs.mean():.1f} kg (average of {N_REPEATS} runs, std over runs {model_runs.std():.1f})")
     model_name = "log model" + (f" + {best_site_columns[0]}" if best_site_columns else "")
     plot_cv_rmse_comparison(
-        {"mean baseline": baseline_folds, model_name: model_folds},
+        {"mean baseline": baseline_runs, model_name: model_runs},
         "Predicting unseen trees: model vs mean baseline",
         "baseline_vs_model_cv_rmse.png",
     )
@@ -411,24 +468,47 @@ def main():
     # 6: Random forest
     # fit RandomForestRegressor(n_estimators=100, random_state=0, n_jobs=-1) like in the week 12 exercise
     # same inputs as the best log model (diameter, height + best_site_columns), target biomass_kg
-    # cross_validate_forest_rmse: same 5 folds as the log model, RMSE in kg per fold
-    forest_folds = cross_validate_forest_rmse(train, best_site_columns)
-    print(f"random forest:           mean CV RMSE {forest_folds.mean():.1f} kg (std over folds {forest_folds.std():.1f})")
+    # cross_validate_forest_rmse: same folds as the log model in every run, RMSE in kg per fold; again 10 runs
+    forest_runs = repeated_cv_rmse(lambda seed: cross_validate_forest_rmse(train, best_site_columns, seed=seed))
+    print(f"random forest:           CV RMSE {forest_runs.mean():.1f} kg (average of {N_REPEATS} runs, std over runs {forest_runs.std():.1f})")
     plot_cv_rmse_comparison(
-        {"mean baseline": baseline_folds, model_name: model_folds, "random forest": forest_folds},
+        {"mean baseline": baseline_runs, model_name: model_runs, "random forest": forest_runs},
         "Cross-validated RMSE of all models",
         "all_models_cv_rmse.png",
     )
-    # predict_district_biomass: fit both models on all felled trees, predict every district tree
+    # predict_biomass_of_trees: fit both models on all felled trees, predict every district tree
     # plot_predictions_vs_diameter: both predictions against diameter, dashed line at the thickest felled tree
-    log_predicted, forest_predicted = predict_district_biomass(train, district, best_site_columns)
+    log_predicted, forest_predicted = predict_biomass_of_trees(train, district, best_site_columns)
     plot_predictions_vs_diameter(train, district, log_predicted, forest_predicted, model_name)
 
-    plt.show()
+    # 7: Run the models on the test data (felled trees of cleaned/test, never used for fitting)
+    # both models are fitted on all training felled trees (predict_biomass_of_trees), the baseline is the training mean
+    # print the RMSEs (kg) and plot the residuals of both models against diameter
+    test = load_felled_trees("test")
+    print(f"test trees: {len(test)}, diameter {test['diameter_cm'].min():.1f} to {test['diameter_cm'].max():.1f} cm "
+          f"(training trees: up to {train['diameter_cm'].max():.1f} cm)")
+    test_log_predicted, test_forest_predicted = predict_biomass_of_trees(train, test, best_site_columns)
+    test_baseline_predicted = np.full(len(test), train[TARGET].mean())
+    for name, predicted in [("mean baseline", test_baseline_predicted), (model_name, test_log_predicted), ("random forest", test_forest_predicted)]:
+        print(f"test RMSE, {name}: {np.sqrt(mean_squared_error(test[TARGET], predicted)):.1f} kg")
+    plot_test_residuals_vs_diameter(train, test, test_log_predicted, test_forest_predicted, model_name)
 
-    # 7: Final check on the test data (do this last, after step 6)
-    # fit the chosen model on all of cleaned/train/felled_trees.csv, compute its RMSE on load_felled_trees("test")
-    # and the RMSE of the mean baseline on the same trees
+    # 8: Final model and timber value
+    # the log model (+ best_site_columns) is the chosen model: best CV RMSE, confirmed by the test data
+    # its district predictions (log_predicted, from step 6) are the biomass_kg of every district tree
+    # V = biomass_kg x price_per_kg (facts.yaml), added as a new column next to biomass_kg
+    # print the totals and save both columns in cleaned/train/district_trees.csv (cleaner.py recreates that file without them)
+    price_per_kg = load_price_per_kg()
+    district_with_value = add_biomass_and_value(district, log_predicted, price_per_kg)
+    outside = get_extrapolation_mask(train, district)
+    print(f"price per kg: {price_per_kg} CHF")
+    print(f"total biomass of the {len(district_with_value)} district trees: {district_with_value['biomass_kg'].sum():,.0f} kg")
+    print(f"total timber value V: {district_with_value['V'].sum():,.0f} CHF")
+    print(f"of which the {int(outside.sum())} trees outside the felled range: "
+          f"{district_with_value.loc[outside, 'V'].sum():,.0f} CHF ({district_with_value.loc[outside, 'V'].sum() / district_with_value['V'].sum():.1%})")
+    write_district_values(district_with_value)
+
+    plt.show()
 
 
 if __name__ == "__main__":
