@@ -30,7 +30,7 @@ For each file:
 5. Estimate the remaining missing values
     a. fit on the trusted rows only
     b. predict the held-out cells from a related column
-    c. column median when no related column is available
+    c. column median when no related column is available (never for biomass_kg or bore_dust)
     d. on felled trees, diameter and height can predict each other; biomass stays the target
 """
 
@@ -43,6 +43,9 @@ measurement_caps = {
     "diameter_cm": 100,
     "height_m": 60,
 }
+
+# never estimated: biomass is the target we predict; bore_dust is mostly missing (not measured on most trees)
+keep_missing = ["biomass_kg", "bore_dust"]
 
 numeric_ranges = {
     "east": {"min": 2750000, "max": 2754000},
@@ -145,15 +148,25 @@ def estimate_by_regression(df, target, predictor):
     df.loc[holes, target] = intercept + slope * df.loc[holes, predictor]
     return df
 
+def fill_with_median(df, column):
+    df[column] = df[column].fillna(df[column].median())
+    return df
+
 def replace_invalid_numeric_data(df):
     for column in df.columns:
         if column == "height_m":
             df = estimate_by_regression(df, "height_m", "diameter_cm")
+        if column == "diameter_cm":
+            df = estimate_by_regression(df, "diameter_cm", "height_m")
+    # whatever is still missing and has no related column: use the column median
+    for column in df.select_dtypes("number").columns:
+        if column not in keep_missing:
+            df = fill_with_median(df, column)
     return df
 
 # clean data and write it to new cleaned csv file
-def clean_data(filename):
-    df = pd.read_csv(root / "train" / filename)
+def clean_data(filename, folder="train"):
+    df = pd.read_csv(root / folder / filename)
     df = normalize_data(df)
     df = scale_unit_mistakes(df)
     df = mark_missing_values(df)
@@ -162,18 +175,21 @@ def clean_data(filename):
 
     return df
 
-def write_clean_data(data, filename):
-    cleaned_dir.mkdir(exist_ok=True)
-    data.to_csv(cleaned_dir / filename, index=False)
-    print(f"wrote {len(data)} rows to {cleaned_dir / filename}")
+def write_clean_data(data, filename, folder="train"):
+    # cleaned/train/ and cleaned/test/ mirror the raw train/ and test/ folders
+    target_dir = cleaned_dir / folder
+    target_dir.mkdir(parents=True, exist_ok=True)
+    data.to_csv(target_dir / filename, index=False)
+    print(f"wrote {len(data)} rows to {target_dir / filename}")
 
 
 def main():
     files = ['district_trees.csv', 'felled_trees.csv', 'inspected_trees.csv']
 
-    for file in files:
-        cleaned_data = clean_data(file)
-        write_clean_data(cleaned_data, file)
+    for folder in ['train', 'test']:
+        for file in files:
+            cleaned_data = clean_data(file, folder)
+            write_clean_data(cleaned_data, file, folder)
 
 
 if __name__ == "__main__":

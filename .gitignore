@@ -1,4 +1,6 @@
 work/
+cleaned/
+figures/
 src/__pycache__/
 
 # virtual environment
