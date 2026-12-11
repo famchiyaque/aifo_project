@@ -5,7 +5,7 @@ Goal: a full data science pipeline that goes from the raw datasheets to two outp
 - `felling_list.csv`
 - `check_list.csv`
 
-> **Status: work in progress.** The two output files are not produced yet. Only the stages listed under "Pipeline stages" exist so far.
+> **Status: work in progress.** `predict.py` is a scaffold: the decision logic exists, the model saving does not yet (see "Final run").
 
 ## Requirements
 
@@ -58,7 +58,24 @@ Run everything from the `team13` folder with the venv active.
 | Cleaning | `python src/cleaner.py` | cleans the three raw files in `train/` and in `test/` and writes them to `cleaned/train/` and `cleaned/test/` |
 | Biomass models | `python src/biomass.py` | reads `cleaned/train/felled_trees.csv` (run the cleaning stage first), fits raw and log (power law) biomass models, prints RMSEs, shows residual plots, cross-validates the log model with each site property, compares it with a mean baseline and a random forest (also on the test data), saves the figures to `figures/`, and adds the predicted `biomass_kg` and the timber value `V` (price per kg from `facts.yaml`) of every district tree as two new columns to `cleaned/train/district_trees.csv` |
 
-Final outputs (`felling_list.csv`, `check_list.csv`) will be written once the last stages are added. This README will get a single command for the full run at that point.
+## Final run: `predict.py` (scaffold)
+
+```
+uv run predict.py <district file> <facts file>
+uv run predict.py ../test/district_trees.csv ../facts.yaml     # example
+```
+
+Writes `felling_list.csv` and `check_list.csv` into this folder, plus `expected_loss_table.csv` and `what_if.csv` for report section 7. All numbers come from the facts file and are written unrounded.
+
+| Part | Status |
+| --- | --- |
+| Bayes correction (`p_prior`, `p`), felling rule, check list, expected-loss table, what-if | implemented in `predict.py` |
+| Cleaning of the district file | reuses `src/cleaner.py`; TODO: a DataFrame-based function there, and make sure no `tree_id` is lost |
+| Saved models in `models/` (`biomass_model.joblib`, `infestation_model.joblib`, `sample_share.json`) | TODO: a script that fits and saves them |
+| Map of felled and checked trees | TODO |
+| `uv.lock` | TODO: run `uv lock` once `pyproject.toml` is final |
+
+Until the models are saved, `predict.py` stops with a message naming the missing files.
 
 ## Notes
 

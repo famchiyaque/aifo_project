@@ -1,0 +1,14 @@
+[project]
+name = "team13"
+version = "0.1.0"
+description = "Bark beetle data challenge: which spruces should be felled?"
+requires-python = ">=3.12"
+dependencies = [
+    "numpy==2.5.5",
+    "pandas==3.1.2",
+    "scikit-learn==1.9.1",
+    "joblib",
+    "pyyaml",
+    "matplotlib==3.11.2",
+    "seaborn==0.13.2",
+]
