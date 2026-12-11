@@ -12,14 +12,20 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
-# later steps will also need (sklearn): Pipeline, ColumnTransformer,
-# StandardScaler, OneHotEncoder, LogisticRegression, cross_val_predict,
-# StratifiedKFold, calibration_curve, roc_auc_score, log_loss
+from sklearn.compose import ColumnTransformer
+from sklearn.linear_model import LogisticRegression
+from sklearn.metrics import log_loss, roc_auc_score
+from sklearn.model_selection import StratifiedKFold, cross_val_predict
+from sklearn.pipeline import Pipeline
+from sklearn.preprocessing import OneHotEncoder, StandardScaler
+
+from sklearn.calibration import calibration_curve
 
 root = Path(__file__).resolve().parent.parent
 figures_dir = root / "figures"
 
-NUMERIC_FEATURES = [
+# All numeric tree/site columns: used for the exploration plots (steps 1-2).
+NUMERIC_CANDIDATES = [
     "east",
     "north",
     "altitude_m",
@@ -28,11 +34,14 @@ NUMERIC_FEATURES = [
     "diameter_cm",
     "height_m",
 ]
+# Numeric columns the model uses. height_m is dropped: it is 0.93 correlated
+# with diameter_cm and adds nothing (see decisions_and_interpretations.md).
+NUMERIC_FEATURES = [f for f in NUMERIC_CANDIDATES if f != "height_m"]
 CATEGORICAL_FEATURES = ["aspect"]
 FEATURES = NUMERIC_FEATURES + CATEGORICAL_FEATURES
 TARGET = "infested"
 # Excluded on purpose: tree_id (identifier), crew / survey_batch (not tree or
-# site properties), bore_dust (only exists for district trees).
+# site properties), bore_dust (only exists for district trees), height_m.
 RANDOM_STATE = 42
 
 
@@ -76,8 +85,8 @@ def compare_distributions(inspected, district):
     print("\nNumeric feature summary, inspected vs district:")
     summary = pd.concat(
         {
-            "inspected": inspected[NUMERIC_FEATURES].describe().T,
-            "district": district[NUMERIC_FEATURES].describe().T,
+            "inspected": inspected[NUMERIC_CANDIDATES].describe().T,
+            "district": district[NUMERIC_CANDIDATES].describe().T,
         },
         axis=1,
     )
@@ -96,7 +105,7 @@ def compare_distributions(inspected, district):
     )
 
     fig, axes = plt.subplots(2, 4, figsize=(16, 7))
-    for ax, col in zip(axes.ravel(), NUMERIC_FEATURES):
+    for ax, col in zip(axes.ravel(), NUMERIC_CANDIDATES):
         ax.hist(district[col], bins=30, density=True, alpha=0.5, label="district")
         ax.hist(inspected[col], bins=30, density=True, alpha=0.5, label="inspected")
         ax.set_title(col)
@@ -114,14 +123,14 @@ def check_infested_share_by_group(inspected):
 
 
 def check_correlations(inspected):
-    corr = inspected[NUMERIC_FEATURES].corr()
+    corr = inspected[NUMERIC_CANDIDATES].corr()
     print("\nCorrelation of numeric features (watch height_m vs diameter_cm):")
     print(corr.round(2))
 
     fig, ax = plt.subplots(figsize=(6, 5))
     im = ax.imshow(corr, vmin=-1, vmax=1, cmap="coolwarm")
-    ax.set_xticks(range(len(NUMERIC_FEATURES)), NUMERIC_FEATURES, rotation=45, ha="right")
-    ax.set_yticks(range(len(NUMERIC_FEATURES)), NUMERIC_FEATURES)
+    ax.set_xticks(range(len(NUMERIC_CANDIDATES)), NUMERIC_CANDIDATES, rotation=45, ha="right")
+    ax.set_yticks(range(len(NUMERIC_CANDIDATES)), NUMERIC_CANDIDATES)
     fig.colorbar(im)
     fig.tight_layout()
     fig.savefig(figures_dir / "correlations.png", dpi=150)
@@ -159,56 +168,192 @@ def run_sanity_checks(inspected, district, y):
     check_infested_share_by_group(inspected)
     check_correlations(inspected)
     plot_infestation_map(inspected, district)
-    plt.show()
 
 
 # ---------------------------------------------------------------
 # STEP 3: Build the pipeline
 # ---------------------------------------------------------------
-# preprocessing = ColumnTransformer:
-#     numeric     -> StandardScaler
-#     categorical -> OneHotEncoder(drop first level)
-# model = LogisticRegression(NO class_weight, default/no heavy regularization
-#                            so weights stay interpretable; decide C explicitly)
-# pipeline = Pipeline([preprocessing, model])
-# (scaler lives inside the pipeline so it is refit in each CV fold -> no leakage)
+def build_pipeline():
+    """Preprocessing + logistic regression in one object.
+
+    numeric columns: StandardScaler (mean 0, std 1)
+    aspect         : one-hot, first level dropped ("east" becomes the reference)
+    The scaler lives inside the pipeline, so cross-validation refits it on
+    each training fold only (no leakage).
+    """
+    preprocessing = ColumnTransformer(
+        [
+            ("numeric", StandardScaler(), NUMERIC_FEATURES),
+            ("aspect", OneHotEncoder(drop="first"), CATEGORICAL_FEATURES),
+        ],
+        verbose_feature_names_out=False,
+    )
+    # C=np.inf: no penalty = plain logistic regression, the weights/odds ratios
+    # are the ones from the class definition. (penalty=None is deprecated in
+    # newer sklearn versions.)
+    # No class_weight: the probabilities must stay calibrated (Task 4).
+    model = LogisticRegression(C=np.inf, max_iter=10000)
+    return Pipeline([("preprocessing", preprocessing), ("model", model)])
 
 
 # ---------------------------------------------------------------
 # STEP 4: Fit on all inspected trees + odds ratios
 # ---------------------------------------------------------------
-# X = inspected[FEATURES]
-# pipeline.fit(X, y)
-# get feature names after preprocessing
-# weights = model.coef_
-# odds_ratio = exp(weights)
-# table: feature | weight | odds ratio, sorted by |weight| (distance from 1)
-# interpret: >1 raises risk, <1 lowers risk (per 1 SD for numeric features,
-#            vs. the dropped reference level for aspect)
-# optional: confidence intervals (e.g. statsmodels Logit or bootstrap)
-# check: do east/north/altitude/spruce_share stand out as hypothesised?
+def weights_table(pipeline):
+    names = pipeline.named_steps["preprocessing"].get_feature_names_out()
+    weights = pipeline.named_steps["model"].coef_[0]
+    table = pd.DataFrame({"weight": weights, "odds_ratio": np.exp(weights)}, index=names)
+    # Sort by distance of the odds ratio from 1 (= |weight|)
+    return table.reindex(table["weight"].abs().sort_values(ascending=False).index)
+
+
+def print_model(pipeline, title):
+    model = pipeline.named_steps["model"]
+    table = weights_table(pipeline)
+    print(f"\n=== {title} ===")
+    print(f"intercept b = {model.intercept_[0]:.6g}")
+    print(table.to_string(float_format=lambda v: f"{v:.6g}"))
+    terms = " ".join(f"{w:+.4g}*{n}" for n, w in table["weight"].items())
+    print(f"\nscore z = {model.intercept_[0]:.4g} {terms}")
+    print("p = 1 / (1 + exp(-z))")
+
+
+def bootstrap_odds_ratio_ci(X, y, n_boot=500, level=95):
+    """Percentile bootstrap interval of the odds ratios.
+
+    Refit the model on n_boot resamples of the trees (drawn with replacement).
+    If the interval of a feature lies completely above (below) 1, the data
+    support "raises (lowers) the risk"; if it contains 1, the data cannot tell.
+    """
+    rng = np.random.default_rng(RANDOM_STATE)
+    weights = []
+    for _ in range(n_boot):
+        idx = rng.integers(0, len(X), len(X))
+        pipe = build_pipeline().fit(X.iloc[idx], y.iloc[idx])
+        weights.append(pipe.named_steps["model"].coef_[0])
+    low, high = np.percentile(weights, [(100 - level) / 2, 100 - (100 - level) / 2], axis=0)
+    names = pipe.named_steps["preprocessing"].get_feature_names_out()
+    return pd.DataFrame({"or_low": np.exp(low), "or_high": np.exp(high)}, index=names)
+
+
+def plot_odds_ratios(table, title, filename):
+    """Odds ratio per 1 SD with 95% bootstrap interval.
+
+    Red  = interval above 1  -> clearly raises the risk
+    Blue = interval below 1  -> clearly lowers the risk
+    Grey = interval contains 1 -> the data cannot tell
+    Log axis, so an odds ratio of 0.5 and of 2 are equally far from 1.
+    """
+    table = table.sort_values("odds_ratio")
+    fig, ax = plt.subplots(figsize=(8, 5.5))
+    for i, (name, row) in enumerate(table.iterrows()):
+        if row["or_low"] > 1:
+            color = "tab:red"
+        elif row["or_high"] < 1:
+            color = "tab:blue"
+        else:
+            color = "grey"
+        ax.plot([row["or_low"], row["or_high"]], [i, i], color=color, linewidth=2)
+        ax.scatter(row["odds_ratio"], i, color=color, s=60, zorder=3)
+        ax.annotate(f"{row['odds_ratio']:.2f}", (row["or_high"], i),
+                    xytext=(6, 0), textcoords="offset points", va="center", fontsize=9)
+    ax.axvline(1, color="k", linestyle="--", linewidth=1)
+    ax.set_yticks(range(len(table)), table.index)
+    ax.set_xscale("log")
+    ticks = [0.1, 0.25, 0.5, 1, 2, 4, 8]
+    ax.set_xticks(ticks, [str(t) for t in ticks])
+    ax.set_xlabel("odds ratio (per 1 SD; aspect vs. east), 95% bootstrap interval")
+    ax.set_title(title)
+    ax.text(0.99, 0.02, "right of 1: raises risk | left of 1: lowers risk\n"
+            "red/blue: clearly different from 1, grey: not clear",
+            transform=ax.transAxes, ha="right", va="bottom", fontsize=8)
+    fig.tight_layout()
+    fig.savefig(figures_dir / filename, dpi=150)
+
+
+def fit_and_print_model(inspected, y):
+    X = inspected[FEATURES]
+
+    pipeline = build_pipeline().fit(X, y)
+    print_model(pipeline, "Scaled logistic regression (odds ratios per 1 SD)")
+
+    table = weights_table(pipeline).join(bootstrap_odds_ratio_ci(X, y))
+    print("\n95% bootstrap intervals of the odds ratios:")
+    print(table[["odds_ratio", "or_low", "or_high"]].to_string(float_format=lambda v: f"{v:.3f}"))
+    plot_odds_ratios(table, "Odds ratios (scaled logistic regression, height_m dropped)",
+                     "odds_ratios.png")
+    return pipeline
 
 
 # ---------------------------------------------------------------
 # STEP 5: Cross-validated performance
 # ---------------------------------------------------------------
-# cv = StratifiedKFold(5, shuffle=True, random_state)
-# p_cv = cross_val_predict(pipeline, X, y, cv=cv, method="predict_proba")[:, 1]
-# report AUC = roc_auc_score(y, p_cv)
-# report log-loss = log_loss(y, p_cv)
+def cross_validated_probabilities(pipeline, X, y):
+    """Out-of-fold p for every inspected tree: each tree is predicted by a
+    model that never saw it (the pipeline is refit inside every fold)."""
+    cv = StratifiedKFold(5, shuffle=True, random_state=RANDOM_STATE)
+    return cross_val_predict(pipeline, X, y, cv=cv, method="predict_proba")[:, 1]
+
+
+def cross_validated_performance(inspected, y):
+    p_cv = cross_validated_probabilities(build_pipeline(), inspected[FEATURES], y)
+    print("\n=== 5-fold cross-validated performance ===")
+    print(f"AUC      {roc_auc_score(y, p_cv):.4f}   (ranking: 0.5 = random, 1 = perfect)")
+    print(f"log-loss {log_loss(y, p_cv):.4f}   (lower is better; 0.693 = always saying p=0.5)")
+    return p_cv
 
 
 # ---------------------------------------------------------------
 # STEP 6: Calibration check (inspected trees only, do NOT modify p)
 # ---------------------------------------------------------------
-# frac_infested, mean_pred = calibration_curve(y, p_cv, n_bins=5, strategy="uniform")
-# count trees per bin (np.histogram of p_cv over bins 0-0.2, ..., 0.8-1.0)
-# plot: frac_infested (y) vs mean_pred (x), plus diagonal, annotate bin counts
-# interpret:
-#   within ~0.1 of diagonal (bins with many trees) -> fine
-#   below diagonal -> p too high -> list too long
-#   above diagonal -> p too low  -> list too short
-# save figure for report
+def check_calibration(y, p_cv, n_bins=5):
+    """Do the probabilities match how often trees are really infested?
+
+    5 equal bins of p (0-0.2, ..., 0.8-1.0); per bin: mean predicted p, share of
+    infested trees and number of trees. calibration_curve skips empty bins, so
+    the counts are filtered the same way.
+    """
+    frac_infested, mean_pred = calibration_curve(y, p_cv, n_bins=n_bins, strategy="uniform")
+    counts, _ = np.histogram(p_cv, bins=np.linspace(0, 1, n_bins + 1))
+    counts = counts[counts > 0]
+
+    table = pd.DataFrame(
+        {
+            "mean_pred_p": mean_pred,
+            "share_infested": frac_infested,
+            "difference": frac_infested - mean_pred,
+            "n_trees": counts,
+        }
+    )
+    # Chance variation of the share in a bin if the model were calibrated:
+    # roughly 1.96 * sqrt(p * (1 - p) / n).
+    table["chance_95%"] = 1.96 * np.sqrt(mean_pred * (1 - mean_pred) / counts)
+    table["off_diagonal"] = np.where(
+        table["difference"].abs() <= 0.1, "close (<= 0.1)",
+        np.where(table["difference"] < 0, "BELOW: p too high", "ABOVE: p too low"),
+    )
+    print("\n=== Calibration (cross-validated p, inspected trees) ===")
+    print(table.to_string(float_format=lambda v: f"{v:.3f}"))
+    print("Below the diagonal: p too high (list too long). "
+          "Above: p too low (list too short).")
+    print("Bins with few trees vary more by chance; judge mainly the large bins.")
+
+    fig, ax = plt.subplots(figsize=(6.5, 6.5))
+    ax.plot([0, 1], [0, 1], "k--", label="perfectly calibrated")
+    ax.errorbar(mean_pred, frac_infested, yerr=table["chance_95%"], fmt="o-",
+                color="tab:red", capsize=4, label="model (bars: chance variation, 95%)")
+    for x, yv, n in zip(mean_pred, frac_infested, counts):
+        ax.annotate(f"n={n}", (x, yv), xytext=(6, -14), textcoords="offset points", fontsize=9)
+    ax.set_xlabel("mean predicted probability p (per bin)")
+    ax.set_ylabel("share of infested trees (per bin)")
+    ax.set_xlim(0, 1)
+    ax.set_ylim(0, 1)
+    ax.set_aspect("equal")
+    ax.set_title("Calibration of the logistic regression (5-fold CV, inspected trees)")
+    ax.legend(loc="upper left")
+    fig.tight_layout()
+    fig.savefig(figures_dir / "calibration.png", dpi=150)
+    return table
 
 
 # ---------------------------------------------------------------
@@ -240,4 +385,8 @@ def run_sanity_checks(inspected, district, y):
 if __name__ == "__main__":
     inspected, district, y = load_data()
     run_sanity_checks(inspected, district, y)
-    # steps 3-8 still to be implemented
+    model = fit_and_print_model(inspected, y)
+    p_cv = cross_validated_performance(inspected, y)
+    check_calibration(y, p_cv)
+    # steps 7-8 still to be implemented
+    plt.show()
