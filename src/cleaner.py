@@ -165,12 +165,36 @@ def fill_with_median(df, column):
     df[column] = df[column].fillna(df[column].median())
     return df
 
+neighbor_count = 5
+
+def estimate_from_neighbors(df, k=neighbor_count):
+    # trees with neither diameter nor height: average the k nearest trees (by east/north) that have both
+    needed = ["diameter_cm", "height_m", "east", "north"]
+    if any(column not in df for column in needed):
+        return df
+    has_both = usable_values(df["diameter_cm"], "diameter_cm") & usable_values(df["height_m"], "height_m")
+    has_place = df["east"].notna() & df["north"].notna()
+    has_neither = ~usable_values(df["diameter_cm"], "diameter_cm") & ~usable_values(df["height_m"], "height_m")
+    holes = has_neither & has_place
+    donors = has_both & has_place
+    if not holes.any() or not donors.any():
+        return df
+    donor_xy = df.loc[donors, ["east", "north"]].to_numpy()
+    donor_values = df.loc[donors, ["diameter_cm", "height_m"]].to_numpy()
+    for idx in df.index[holes]:
+        distances = np.hypot(donor_xy[:, 0] - df.at[idx, "east"], donor_xy[:, 1] - df.at[idx, "north"])
+        nearest = np.argsort(distances)[:k]
+        df.loc[idx, ["diameter_cm", "height_m"]] = donor_values[nearest].mean(axis=0)
+    return df
+
 def replace_invalid_numeric_data(df):
     for column in df.columns:
         if column == "height_m":
             df = estimate_by_regression(df, "height_m", "diameter_cm")
         if column == "diameter_cm":
             df = estimate_by_regression(df, "diameter_cm", "height_m")
+    # both missing: regression can't help, so borrow from the nearest trees
+    df = estimate_from_neighbors(df)
     # whatever is still missing and has no related column: use the column median
     for column in df.select_dtypes("number").columns:
         if column not in keep_missing:
