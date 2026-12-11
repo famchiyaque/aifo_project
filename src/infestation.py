@@ -15,7 +15,8 @@ import pandas as pd
 from sklearn.compose import ColumnTransformer
 from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import log_loss, roc_auc_score
-from sklearn.model_selection import StratifiedKFold, cross_val_predict
+from sklearn.model_selection import StratifiedKFold, cross_val_predict, cross_val_score
+from sklearn.neighbors import KNeighborsClassifier
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import OneHotEncoder, StandardScaler
 
@@ -357,24 +358,120 @@ def check_calibration(y, p_cv, n_bins=5):
 
 
 # ---------------------------------------------------------------
-# STEP 7: Compare alternative models (same CV, same metrics)
+# STEP 6b: kNN on the coordinates (do neighbours help?)
 # ---------------------------------------------------------------
-# candidates, e.g.:
-#   A: full logistic regression (above)
-#   B: logistic without raw east/north
-#   C: another model (e.g. gradient boosting / random forest)
-# for each: AUC, log-loss, calibration plot
-# rule: switch from A only if better calibrated AND about as good in AUC/log-loss
-# keep final choice + justification for the report
+# Beetles attack nearby trees, so a tree's neighbours may tell us about its risk.
+# kNN predicts p = share of infested trees among the k nearest inspected trees.
+# east and north are both in metres, so the plain (unscaled) distance is right:
+# scaling them separately would stretch one direction and distort "nearby".
+K_VALUES = [1, 3, 5, 7, 10, 15, 20, 30, 40, 50, 75, 100]
+COORDINATES = ["east", "north"]
+
+
+def build_knn_pipeline(k):
+    """kNN that only looks at the coordinates (the other columns are ignored)."""
+    coords = ColumnTransformer([("coordinates", "passthrough", COORDINATES)])
+    return Pipeline([("coordinates", coords), ("model", KNeighborsClassifier(n_neighbors=k))])
+
+
+def mean_fold_log_loss(pipeline, X, y):
+    """Log-loss in each of the 5 CV folds: returns the mean and the std over folds."""
+    cv = StratifiedKFold(5, shuffle=True, random_state=RANDOM_STATE)
+    scores = -cross_val_score(pipeline, X, y, cv=cv, scoring="neg_log_loss")
+    return scores.mean(), scores.std()
+
+
+def choose_k_for_knn(inspected, y):
+    """Try several k, keep the one with the lowest mean 5-fold log-loss."""
+    X = inspected[FEATURES]
+    rows = []
+    for k in K_VALUES:
+        mean_ll, std_ll = mean_fold_log_loss(build_knn_pipeline(k), X, y)
+        rows.append({"k": k, "mean_log_loss": mean_ll, "std_over_folds": std_ll})
+    table = pd.DataFrame(rows).set_index("k")
+    best_k = int(table["mean_log_loss"].idxmin())
+
+    # Reference: logistic regression, same folds, same way of averaging.
+    lr_mean, lr_std = mean_fold_log_loss(build_pipeline(), X, y)
+
+    print("\n=== kNN on the coordinates: mean 5-fold log-loss per k ===")
+    print(table.to_string(float_format=lambda v: f"{v:.4f}"))
+    print(f"best k = {best_k} (mean log-loss {table.loc[best_k, 'mean_log_loss']:.4f})")
+    print(f"reference: logistic regression {lr_mean:.4f} (std over folds {lr_std:.4f})")
+
+    p_knn = cross_validated_probabilities(build_knn_pipeline(best_k), X, y)
+    print(f"kNN (k={best_k}) pooled CV AUC {roc_auc_score(y, p_knn):.4f}, "
+          f"log-loss {log_loss(y, p_knn):.4f}")
+
+    fig, ax = plt.subplots(figsize=(7, 4.5))
+    ax.errorbar(table.index, table["mean_log_loss"], yerr=table["std_over_folds"],
+                fmt="o-", capsize=3, label="kNN on coordinates (bars: std over folds)")
+    ax.axhline(lr_mean, color="tab:red", linestyle="--", label="logistic regression")
+    ax.axhline(np.log(2), color="grey", linestyle=":", label="always p = 0.5 (0.693)")
+    ax.axvline(best_k, color="k", linewidth=0.8, alpha=0.5)
+    ax.set_xscale("log")
+    ax.set_xticks(K_VALUES, [str(k) for k in K_VALUES])
+    # Small k gives p = 0 or 1 for many trees, so the log-loss explodes. Cut the
+    # axis so the interesting range is readable.
+    ax.set_ylim(0.4, 1.2)
+    off = [k for k in K_VALUES if table.loc[k, "mean_log_loss"] > 1.2]
+    ax.text(0.02, 0.02, f"k = {', '.join(map(str, off))} are above the plot "
+            f"(log-loss {table.loc[off, 'mean_log_loss'].min():.1f}+)",
+            transform=ax.transAxes, va="bottom", fontsize=8)
+    ax.set_xlabel("k (number of neighbours)")
+    ax.set_ylabel("mean 5-fold log-loss (lower is better)")
+    ax.set_title("kNN on the coordinates: choice of k")
+    ax.legend(loc="upper right")
+    fig.tight_layout()
+    fig.savefig(figures_dir / "knn_k_choice.png", dpi=150)
+    return best_k, p_knn
+
+
+# TODO (on hold): kNN feature for the logistic regression
+# neighbour_share = share of infested trees among the k nearest inspected trees
+#   inspected trees: cross_val_predict(kNN, ...) -> a tree is never its own neighbour
+#   district trees : kNN fit on ALL inspected trees (labels known), then predict
+# added as an extra column to the logistic regression (not implemented yet)
+
+
+# ---------------------------------------------------------------
+# STEP 7: Compare the models (same CV, same metrics for each)
+# ---------------------------------------------------------------
+# models:
+#   LR      : logistic regression on tree + site features (above)
+#   kNN     : kNN on the coordinates with the best k (step 6b)
+#   (LR + kNN feature, once the on-hold feature exists)
+#   baseline: every tree gets the sample share p = y.mean() of the training part
+# for each model, with cross-validated probabilities p_cv:
+#   - confusion matrix at threshold 0.5 (confusion_matrix(y, p_cv > 0.5))
+#   - precision and recall at 0.5
+#   - ROC curve and AUC (all models in one plot, baseline = diagonal)
+#   - log-loss
+#   - calibration check (5 bins, plot, counts) -> reuse check_calibration with a
+#     per-model title and file name (only checking, never adjusting p)
+# summary table: model | AUC | log-loss | precision | recall | calibrated? (bins > 0.1 off)
+# every model should beat the baseline in AUC and log-loss (baseline: AUC 0.5,
+#   log-loss = entropy of the sample share)
+# CHOICE (one model, explained in the report):
+#   - Task 4 needs calibrated probabilities: drop models that are clearly off the
+#     diagonal in bins with many trees
+#   - among the calibrated ones take the best log-loss / AUC; if two are about
+#     equal, take the simpler / more explainable one (logistic regression has odds ratios)
+#   - write down: why this model, where the others lose, where the chosen one is
+#     still off and whether that makes the felling list too long or too short
+# save the summary table and the figures for the report
 
 
 # ---------------------------------------------------------------
 # STEP 8: Predict for all district trees
 # ---------------------------------------------------------------
-# final_model fit on ALL inspected trees
+# final_model = the chosen model, fit on ALL inspected trees
 # district["p_model"] = final_model.predict_proba(district[FEATURES])[:, 1]
+# if the kNN feature is used: for district trees it comes from a kNN fit on all
+#   inspected trees (labels known); for the inspected trees from cross_val_predict
 # NOTE: probabilities are NOT corrected for the lower infestation rate in the
-#       district - that is Task 4.
+#       district - that is Task 4. The calibration above holds for trees like the
+#       inspected ones only.
 # sanity: distribution of p_model, no NaNs, one row per tree_id
 # save district[["tree_id", "p_model"]] to output csv
 
@@ -388,5 +485,6 @@ if __name__ == "__main__":
     model = fit_and_print_model(inspected, y)
     p_cv = cross_validated_performance(inspected, y)
     check_calibration(y, p_cv)
+    best_k, p_knn = choose_k_for_knn(inspected, y)
     # steps 7-8 still to be implemented
     plt.show()
