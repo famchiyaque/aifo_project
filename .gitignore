@@ -1,6 +1,8 @@
 work/
 cleaned/
 figures/
+
+src/report*
 src/__pycache__/
 
 # virtual environment
@@ -10,3 +12,8 @@ venv/
 # python caches
 __pycache__/
 *.py[cod]
+
+check_list.csv
+expected_loss_table.csv
+felling_list.csv
+what_if.csv
