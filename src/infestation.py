@@ -8,6 +8,7 @@ model evaluation, district predictions. Choosing the final model is left open.
 # ---------------------------------------------------------------
 # STEP 0: Setup
 # ---------------------------------------------------------------
+import sys
 from pathlib import Path
 
 import matplotlib.pyplot as plt
@@ -34,7 +35,18 @@ from sklearn.preprocessing import OneHotEncoder, StandardScaler
 from sklearn.calibration import calibration_curve
 
 root = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(root))
 figures_dir = root / "figures"
+
+from pipeline.infestation import (  # noqa: E402,F401
+    CATEGORICAL_FEATURES,
+    COORDINATES,
+    FEATURES,
+    NUMERIC_FEATURES,
+    RANDOM_STATE,
+    NeighbourShare,
+    build_pipeline,
+)
 
 # All numeric tree/site columns: used for the exploration plots (steps 1-2).
 NUMERIC_CANDIDATES = [
@@ -46,15 +58,11 @@ NUMERIC_CANDIDATES = [
     "diameter_cm",
     "height_m",
 ]
-# Numeric columns the model uses. height_m is dropped: it is 0.93 correlated
-# with diameter_cm and adds nothing (see decisions_and_interpretations.md).
-NUMERIC_FEATURES = [f for f in NUMERIC_CANDIDATES if f != "height_m"]
-CATEGORICAL_FEATURES = ["aspect"]
-FEATURES = NUMERIC_FEATURES + CATEGORICAL_FEATURES
+# The model itself (features, NeighbourShare, build_pipeline) lives in pipeline/infestation.py, so
+# that predict.py can load the saved model. height_m is dropped there (0.93 correlated with diameter_cm).
 TARGET = "infested"
 # Excluded on purpose: tree_id (identifier), crew / survey_batch (not tree or
 # site properties), bore_dust (only exists for district trees), height_m.
-RANDOM_STATE = 42
 
 
 # ---------------------------------------------------------------
@@ -185,66 +193,7 @@ def run_sanity_checks(inspected, district, y):
 # ---------------------------------------------------------------
 # STEP 3: Build the pipeline
 # ---------------------------------------------------------------
-class NeighbourShare(BaseEstimator, TransformerMixin):
-    """Share of infested trees among a tree's k nearest inspected trees.
-
-    fit_transform (used on the training trees): out-of-fold values from
-        cross_val_predict, so a tree is never its own neighbour.
-    transform (used on new trees: validation fold or district trees): kNN fit
-        on ALL training trees with their labels.
-    Because it lives inside the pipeline, cross-validation redoes both parts
-    inside every fold, so the validation trees' labels are never used.
-    """
-
-    def __init__(self, k=50, weights="uniform"):
-        self.k = k
-        self.weights = weights
-
-    def fit(self, X, y):
-        self.knn_ = KNeighborsClassifier(n_neighbors=self.k, weights=self.weights).fit(X, y)
-        return self
-
-    def transform(self, X):
-        return self.knn_.predict_proba(X)[:, 1].reshape(-1, 1)
-
-    def fit_transform(self, X, y=None):
-        self.fit(X, y)
-        cv = StratifiedKFold(5, shuffle=True, random_state=RANDOM_STATE)
-        p = cross_val_predict(KNeighborsClassifier(n_neighbors=self.k, weights=self.weights),
-                              X, y, cv=cv, method="predict_proba")[:, 1]
-        return p.reshape(-1, 1)
-
-    def get_feature_names_out(self, input_features=None):
-        return np.array(["neighbour_share"])
-
-
-def build_pipeline(neighbour=None):
-    """Preprocessing + logistic regression in one object.
-
-    numeric columns: StandardScaler (mean 0, std 1)
-    aspect         : one-hot, first level dropped ("east" becomes the reference)
-    neighbour      : if given as (k, weights), adds the feature "neighbour_share"
-                     (kNN on the coordinates, scaled like the other numeric ones)
-    The scaler lives inside the pipeline, so cross-validation refits it on
-    each training fold only (no leakage).
-    """
-    transformers = [
-        ("numeric", StandardScaler(), NUMERIC_FEATURES),
-        ("aspect", OneHotEncoder(drop="first"), CATEGORICAL_FEATURES),
-    ]
-    if neighbour is not None:
-        transformers.append((
-            "neighbour_share",
-            Pipeline([("share", NeighbourShare(*neighbour)), ("scale", StandardScaler())]),
-            COORDINATES,
-        ))
-    preprocessing = ColumnTransformer(transformers, verbose_feature_names_out=False)
-    # C=np.inf: no penalty = plain logistic regression, the weights/odds ratios
-    # are the ones from the class definition. (penalty=None is deprecated in
-    # newer sklearn versions.)
-    # No class_weight: the probabilities must stay calibrated (Task 4).
-    model = LogisticRegression(C=np.inf, max_iter=10000)
-    return Pipeline([("preprocessing", preprocessing), ("model", model)])
+# NeighbourShare and build_pipeline are imported from pipeline/infestation.py (see the top of this file).
 
 
 # ---------------------------------------------------------------
@@ -453,7 +402,6 @@ def check_calibration(y, p_runs, n_bins=5, name="logistic regression", filename=
 # because the distance-weighted kNN is still good there.
 K_VALUES = sorted(set([1, 3, 5, 7, 10, 15, 20, 30, 75, 80, 90, 100, 120, 150]
                       + list(range(36, 71, 2))))
-COORDINATES = ["east", "north"]
 # "uniform": every neighbour counts the same (p = share of infested neighbours).
 # "distance": a neighbour counts 1 / distance, so closer trees weigh more.
 WEIGHTINGS = ["uniform", "distance"]

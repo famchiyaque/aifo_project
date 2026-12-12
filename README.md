@@ -5,7 +5,7 @@ Goal: a full data science pipeline that goes from the raw datasheets to two outp
 - `felling_list.csv`
 - `check_list.csv`
 
-> **Status: work in progress.** `predict.py` is a scaffold: the decision logic exists, the model saving does not yet (see "Final run").
+> **Status:** complete. The models are fitted on `train/` and saved to `models/` by `python src/final_evaluation.py` (run it once; it also writes the test/ comparison).
 
 ## Requirements
 
@@ -61,7 +61,9 @@ Run everything from the `team13` folder with the venv active.
 | Cleaning | `python src/cleaner.py` | cleans the three raw files in `train/` and in `test/` and writes them to `cleaned/train/` and `cleaned/test/` |
 | Biomass models | `python src/biomass.py` | reads `cleaned/train/felled_trees.csv` (run the cleaning stage first), fits raw and log (power law) biomass models, prints RMSEs, shows residual plots, cross-validates the log model with each site property, compares it with a mean baseline and a random forest (also on the test data), saves the figures to `figures/`, and adds the predicted `biomass_kg` and the timber value `V` (price per kg from `facts.yaml`) of every district tree as two new columns to `cleaned/train/district_trees.csv` |
 
-## Final run: `predict.py` (scaffold)
+| Final evaluation | `python src/final_evaluation.py` | last stage, the only look at `test/`. Rebuilds the chosen models from `train/`, repeats the 5-fold CV 10 times on `train/` (50 folds: mean and SD of biomass RMSE, AUC, log-loss), fits on all of `train/`, computes each number once on `test/`, prints the distance in SD (`final_evaluation.csv`, `figures/final_train_vs_test.png`), and runs the pipeline on `test/district_trees.csv` (output in `output_test/`). Nothing is refitted afterwards |
+
+## Final run: `predict.py`
 
 Run from the `team13` folder, with the venv active:
 
@@ -91,12 +93,11 @@ The scripts in `src/` are the stage scripts for exploration and the report. They
 
 | Part | Status |
 | --- | --- |
-| Cleaning, Bayes correction, felling rule, check list, expected-loss table, what-if | implemented in `pipeline/`; make sure no `tree_id` is lost in cleaning (TODO) |
-| Saved models in `models/` (`biomass_model.joblib`, `infestation_model.joblib`, `sample_share.json`) | TODO: a script that fits and saves them (the fit code should move into `pipeline/biomass.py` and `pipeline/infestation.py`) |
-| Map of felled and checked trees | TODO |
-| `uv.lock` | TODO: run `uv lock` once `pyproject.toml` is final |
+| Cleaning, Bayes correction, felling rule, check list, expected-loss table, what-if | implemented in `pipeline/`; no `tree_id` is lost in cleaning (only exact duplicates are removed, unknown categories get the most common value) |
+| Saved models in `models/` (`biomass_model.joblib`, `infestation_model.joblib`, `sample_share.json`) | written by `src/final_evaluation.py` (fit code: `fit_model` in `pipeline/biomass.py` and `pipeline/infestation.py`); `predict.py` loads them |
+| `uv.lock` | done (`uv lock`); re-run it if `pyproject.toml` changes |
 
-Until the models are saved, `predict.py` stops with a message naming the missing files.
+`predict.py` stops with a message naming the missing files if `models/` is empty: run `python src/final_evaluation.py` once.
 
 ## Notes
 

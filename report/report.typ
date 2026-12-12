@@ -5,9 +5,9 @@
 #set document(title: "Which spruces should be felled? Team 13")
 #set page(paper: "a4", margin: (x: 2.5cm, y: 2.2cm), numbering: "1")
 #set text(size: 12pt, font: "New Computer Modern", lang: "en")
-#set par(justify: true, leading: 0.55em, spacing: 0.75em)
+#set par(justify: true, leading: 0.52em, spacing: 0.62em)
 #set heading(numbering: "1.")
-#show heading.where(level: 1): it => { place.flush(); block(above: 1.1em, below: 0.6em, text(size: 14pt, it)) }
+#show heading.where(level: 1): it => { place.flush(); block(above: 0.85em, below: 0.45em, text(size: 14pt, it)) }
 #show figure.caption: set text(size: 10pt)
 #set figure(placement: auto, gap: 0.5em)
 #set place(clearance: 1.1em)
@@ -25,7 +25,7 @@
 #align(center)[
   #text(size: 17pt, weight: "bold")[Which spruces should be felled?] \
   #v(0.2em)
-  AIFo HS2026 graded mini-project · Team 13 · [Name 1], [Name 2]
+  AIFo HS2026 graded mini-project · Team 13 · Andre Agle, Gian-Nicola Marciello
 ]
 
 = Recommendation
@@ -36,17 +36,14 @@
 
 = Exploratory data analysis
 
-We started from the raw `train/` files: 3,780 district trees, 557 felled trees and 618 inspected trees. Several crews and surveys collected them, so we expected data problems. This section records what we found before any repair. The statistics of the cleaned files are in @tab-stats at the end of the cleaning section.
+We started from the raw `train/` files: 3,780 district trees, 557 felled trees and 618 inspected trees. Several crews and surveys collected them, so we expected data problems. This section records what we found before any repair.
 
-*Diameter and height.* Histograms of the raw district file (@fig-raw-hist) are dominated by a bulk of ordinary trees, but a few values sit far to the right: diameters up to 532 cm and heights up to 347 m. The next-largest diameters and heights after those extremes sit near 78 cm and 50 m. The height histogram also has a spike at 0 (155 trees in the district file alone), and 363 heights are empty. The same pattern appears in the felled file (one diameter of 446 cm, one height of 307 m, 32 zeros, 47 missing) and in the inspected file. Plotting raw diameter against raw height for all three files (@fig-raw-problems, left) makes the pattern clear: four small groups of points lie a factor of ten away from the main cloud. Trees recorded as 2–5 cm diameter with heights of 20–35 m are not possible as written. We read these as unit or decimal mistakes, not as real giant or dwarf trees.
+*Diameter and height.* Histograms of the raw district file (@fig-raw-hist) are dominated by a bulk of ordinary trees, but a few values sit far to the right: diameters up to 532 cm and heights up to 347 m. After those extremes the next values sit near 78 cm and 50 m, so the extremes are separated from the bulk by a wide gap. The height histogram also has a spike at 0 (155 trees in the district file alone), and 363 heights are empty. The same pattern appears in the felled file (one diameter of 446 cm, one height of 307 m, 32 zeros, 47 missing) and in the inspected file. A few trees are recorded the other way, at 2–5 cm or 2–3 m, on trees whose other measurement is ordinary. We read both kinds as unit or decimal mistakes, not as real giant or dwarf trees.
 
 #figure(image("/figures/report_eda_raw_histograms.png", width: 100%), placement: none,
   caption: [Raw `district_trees.csv`: histograms of diameter and height. The dashed line marks 100 cm / 60 m. The height panel also shows the spike at 0 and the missing count.]) <fig-raw-hist>
 
-#figure(image("/figures/report_eda_raw_problems.png", width: 100%), placement: none,
-  caption: [Raw `train/` files. Left: diameter against height (log axes, zeros left out). Red: values that are 10× too large or too small. Right: eleven spellings of the four aspects.]) <fig-raw-problems>
-
-*Categories.* Aspect appears under eleven spellings of the same four directions: S, SÜD, Süd, south, "s ", W, West, Westen, "w ", N and E (@fig-raw-problems, right). Crew (A–D), survey batch (1–4) and the yes/no label for infestation already use one spelling each. Bore dust in the district file is "found", "not found", or empty (3,535 empty cells out of 3,780). Empty means the tree was not checked, so it is not a measurement error.
+*Categories.* Aspect appears under eleven spellings of the same four directions: S, SÜD, Süd, south, "s ", W, West, Westen, "w ", N and E. Crew (A–D), survey batch (1–4) and the yes/no label for infestation already use one spelling each. Bore dust in the district file is "found", "not found", or empty (3,535 empty cells out of 3,780). Empty means the tree was not checked, so it is not a measurement error.
 
 *Duplicates.* 113 district rows, 17 felled rows and 18 inspected rows repeat a `tree_id`. All of these are exact copies of another row.
 
@@ -62,59 +59,45 @@ We started from the raw `train/` files: 3,780 district trees, 557 felled trees a
 
 For each problem above we chose a repair that can run on any new file with the same columns. The order is: one spelling for every category; repair unit mistakes; mark remaining impossible values and placeholders as missing; remove duplicate rows; estimate the holes that are left.
 
-*Categories.* Aspect is reduced to its first letter and mapped to north, east, south or west. Crew stays as A–D, survey batch as 1–4, and infestation as yes/no. A row with a value outside these lists is dropped; `train/` has no such rows. Empty bore dust stays empty: it means "not checked".
+*Categories.* Aspect is reduced to its first letter and mapped to north, east, south or west. Crew stays as A–D, survey batch as 1–4, and infestation as yes/no. A value outside these lists gets the most common value of its column, so that no tree disappears from the felling list (an unclear infestation label drops the inspected row); `train/` and `test/` have no such values. Empty bore dust stays empty: it means "not checked".
 
-*Unit mistakes.* Diameter above 100 cm and height above 60 m are divided by 10. Diameter or height above 0 but below 10 is multiplied by 10. The cut-offs sit in the gap between the main cloud and the extremes in @fig-raw-problems, not at a multiple of the standard deviation, because the extremes inflate the standard deviation themselves. Water deficit, spruce share and altitude have no second cluster, so they are not rescaled.
+*Unit mistakes.* Diameter above 100 cm and height above 60 m are divided by 10. Diameter or height above 0 but below 10 is multiplied by 10. The cut-offs sit in the gap seen in @fig-raw-hist, not at a multiple of the standard deviation, because the extremes inflate the standard deviation themselves. Water deficit, spruce share and altitude have no second cluster, so they are not rescaled.
 
 *Impossible values and placeholders.* A height of 0 is treated as missing, not as a real height. Values outside physical ranges (for example spruce share outside 0–100, or coordinates far from the district) also become missing.
 
 *Duplicates.* For the same `tree_id`, and for the same place (east, north, altitude, aspect), we keep the copy with the most real measurements.
 
-*Missing diameter and height.* Diameter and height predict each other well (correlation 0.93 on the inspected trees). A missing height is estimated from a straight line fitted on diameter, using only the trusted rows of that file. A missing diameter is estimated from height the same way. If both are missing, the tree gets the mean diameter and height of its five nearest neighbours by east and north. Any other numeric hole that is still open gets the column median. Two columns are never estimated: biomass (it is the quantity we later predict) and bore dust (most district trees were simply not checked).
+*Missing diameter and height.* Diameter and height predict each other well (correlation 0.93 on the inspected trees). A missing height is estimated from a straight line fitted on diameter, using only the trusted rows of that file. A missing diameter is estimated from height the same way. @fig-height shows the felled trees, which are the ones with a measured biomass: before cleaning, the heights of 0 and the one height of 2.7 m sit off the curve, and one tree at 307 m is outside the axis; after cleaning they sit with the other trees. If both diameter and height are unusable, the tree gets the mean of its five nearest neighbours by east and north. Any other numeric hole that is still open gets the column median. Biomass is never estimated, and empty bore dust stays empty.
 
-After these steps the three files have 3,667, 540 and 600 rows. @tab-stats summarises the cleaned numeric columns. Every cell that the later steps need holds a value, except bore dust, which stays empty for trees that were not checked.
+#figure(image("/figures/report_clean_height_biomass.png", width: 100%), placement: none,
+  caption: [Felled trees: biomass against height, on the same axes. Red: a recorded height of 0 (32 trees) or 2.7 m (one tree). One further tree, at 307 m and 877 kg, lies outside the axis. After cleaning those heights fall on the same curve. Trees with no recorded height (47) are absent from the left panel.]) <fig-height>
 
-#figure(
-  placement: none,
-  table(
-    columns: (auto, auto, auto, auto, auto, auto, 1.2em, auto, auto, auto, auto, auto),
-    align: (left,) + (right,) * 11,
-    hl[],
-    table.header([*Column*], [*mean*], [*SD*], [*min*], [*median*], [*max*], [], [*mean*], [*SD*], [*min*], [*median*], [*max*]),
-    hl[],
-    table.cell(colspan: 6)[_District trees (3,667)_], [], table.cell(colspan: 5)[_Felled trees (540)_],
-    [altitude (m)], [1,069], [133], [851], [1,049], [1,385], [], [1,075], [134], [857], [1,058], [1,384],
-    [spruce share (%)], [71.6], [19.2], [35], [75], [100], [], [72.8], [18.9], [35], [80], [100],
-    [water deficit (mm)], [127.1], [26.6], [68], [127], [197], [], [127.2], [26.0], [75], [126], [194],
-    [diameter (cm)], [32.4], [11.4], [12.3], [30.7], [78.5], [], [30.0], [8.4], [13.0], [29.8], [48.1],
-    [height (m)], [27.6], [6.2], [12.4], [27.4], [50.6], [], [26.4], [5.2], [13.4], [26.6], [39.7],
-    [biomass (kg)], [–], [–], [–], [–], [–], [], [564.4], [402.5], [44.1], [474.0], [2,216.9],
-    table.hline(stroke: 0.3pt),
-    table.cell(colspan: 6)[_Inspected trees (600)_], [], [], [], [], [], [],
-    [altitude (m)], [1,037], [135], [856], [997], [1,382], [], [], [], [], [], [],
-    [spruce share (%)], [72.1], [18.7], [35], [70], [100], [], [], [], [], [], [],
-    [water deficit (mm)], [131.7], [26.2], [76], [133], [192], [], [], [], [], [], [],
-    [diameter (cm)], [33.3], [11.7], [12.6], [31.8], [73.0], [], [], [], [], [], [],
-    [height (m)], [28.1], [6.0], [14.5], [28.1], [45.7], [], [], [], [], [], [],
-    hl[],
-  ),
-  caption: [Statistics of the cleaned `train/` files (0 missing values in these columns). East and north are omitted here; after cleaning they stay inside the district bounds.],
-) <tab-stats>
+After these steps the three files have 3,667, 540 and 600 rows. Every cell that the later steps need holds a value, except bore dust, which stays empty for trees that were not checked.
 
-#disc[The hardest choices were the factor-of-ten cut-offs and how to fill missing heights. Both rest on the gap in the raw plots and on the strong link between diameter and height, not on a measured error of the estimates. We are least sure about the imputed heights: the line is fitted on each file separately, and we did not hold out trees to check how good the fill-ins are.]
+*How uncertain are the estimates?* Estimating is not rare here. After removing duplicates, 505 of the 3,667 district trees (13.8%) have an estimated height, and so do 77 of the 540 felled trees and 79 of the 600 inspected trees. No diameter had to be estimated, and no tree lost both measurements. A further 33 district cells were repaired by a factor of 10. An estimated height is the value of a straight line, so it is on average right but wrong for the single tree: the residual SD of the line is 2.2 m (8% of the mean height of 26.4 m). The error reaches the biomass, because biomass grows with height to the power of about 1.1. We tested this on the felled trees. When the measured height of each validation tree is replaced by the line estimate, the cross-validated RMSE rises from 108.6 to 127.4 kg (+17%). The estimates also enter the fit, since 77 felled trees have an estimated height, and noise in an input tends to pull its fitted exponent down. A tree with an estimated height therefore has a clearly larger error in V and a less certain p than the others, but our lists treat it like the rest.
+
+#disc[Height was the real problem in this data, not diameter: about one tree in seven has an estimated height, and diameter predicts it well but not exactly. We are least sure about replacing the height by the line. It hides the uncertainty, because the later models see the estimate as a measurement. The mean of the five nearest trees was never needed on these files, and we would trust it least, because neighbours differ in size.]
 
 = Timber value
 
-*Step 1: raw model vs. power law.* We fitted two linear regressions on the 540 felled trees: raw (biomass \~ diameter + height) and on logarithms, $log("biomass") = log a + b log d + c log h$, which is the power law. Log predictions are transformed back with exp, so every RMSE is in kg. The training RMSE is 149.5 kg (26% of the mean biomass of 564 kg) for the raw model and 109.6 kg (19%) for the log model. The raw residuals form a curve (@fig-res): the mean residual by diameter quarter is +71, −62, −82 and +72 kg. The raw model also predicts negative biomass for 34 trees. A straight line cannot follow growth that accelerates with size, so the raw model underfits. The log residuals are centred on zero. Their spread grows with size, which is expected because the model makes roughly constant percentage errors (SD 14–17% in every diameter quarter). The exponents, about 1.9 for diameter and 1.2 for height, are close to the 2 and 1 of a trunk volume $d^2 h$. Residuals show no bias by crew, survey batch or aspect (group means within 0.02 on the log scale).
+We fitted two linear regressions on the 540 felled trees. One uses the raw values, biomass on diameter and height. The other uses the logarithms, $log("biomass") = log a + b log d + c log h$, which is the power law $"biomass" = a d^b h^c$. Predictions from the log model go back through exp, so both errors are in kg. The training RMSE is 149.5 kg (26% of the mean biomass of 564 kg) for the raw model and 109.6 kg (19%) for the log model. The residual histograms (@fig-hist) show the difference: the log residuals pile up tightly around zero, and the raw residuals spread much wider.
 
-#figure(image("/figures/report_timber_a_residuals.png", width: 100%),
-  caption: [Residuals (real − predicted, kg) of the raw model (left) and the log model (right) against diameter, training trees.]) <fig-res>
+#figure(image("/figures/report_timber_residual_hist.png", width: 100%), placement: none,
+  caption: [Residuals (real − predicted, kg) of the two models on the 540 felled trees, same bins.]) <fig-hist>
 
-*Step 2: site properties.* We added one site property at a time and compared the mean 5-fold CV RMSE (@fig-cv, left). No property clearly helps. Altitude and spruce share reach 109.7 kg against 110.6 kg without, a gain below 1 kg, while the fold-to-fold SD is about 9 kg. Aspect makes the model worse (111.9 kg). We keep `altitude_m` because it has the lowest mean, but this is a weak choice. The final model is $"biomass" = 0.0237 dot d^(1.957) dot h^(1.062) dot e^(-0.000217 dot "altitude")$.
+#figure(image("/figures/report_timber_a_residuals.png", width: 100%), placement: none,
+  caption: [Residuals (real − predicted, kg) of the raw model (left) and the log model (right) against diameter, on the 540 felled trees, same axes.]) <fig-resid>
 
-*Step 3: unseen trees.* With 10 repeats of 5-fold CV on the same folds (@tab-bio, @fig-cv right), the log model's error is about a quarter of the baseline's. The baseline predicts the mean biomass for every tree. A random forest with the same inputs is about 11 kg worse. We chose the model on CV only. The held-out test trees, used once at the end, confirm the order and the sizes.
+Against diameter (@fig-resid) the raw residuals form a curve: the mean by diameter quarter is +71, −62, −82 and +72 kg, and the raw model predicts negative biomass for 34 trees. A straight line cannot follow growth that speeds up with size. The log residuals sit around zero, and their spread grows with size because the errors are roughly a constant percentage (14–17% in every quarter). The exponents, about 1.9 for diameter and 1.2 for height, are close to the 2 and 1 of a trunk volume $d^2 h$. Residuals show no pattern by crew, survey batch or aspect.
+
+Adding one site property at a time does not clearly help (@fig-bc a). With 5-fold cross-validation, altitude and spruce share reach 109.7 kg against 110.6 kg without a site property, a gain below 1 kg, while the fold-to-fold SD is about 9 kg. Aspect makes the model worse (111.9 kg). We still keep altitude, because it has the lowest mean, but the choice is weak. The fitted model is $"biomass" = 0.0237 dot d^(1.957) dot h^(1.062) dot e^(-0.000217 dot "altitude")$.
+
+The felled trees only cover diameters of 13.0–48.1 cm and heights of 13.4–39.7 m. Of the 3,667 district trees, 383 (10.4%) fall outside that box: 366 are thicker than 48.1 cm, up to 78.5 cm, and 106 are taller than 39.7 m. Those are the trees the model has to extrapolate for, and they are exactly where biomass grows fastest.
+
+A random forest with the same inputs (diameter, height, altitude) was compared on the same folds: 10 repeats of 5-fold cross-validation, plus one run on the 180 held-out felled trees (@tab-bio). The log model's error is about a quarter of a baseline that predicts the mean biomass for every tree, and about 11 kg lower than the forest. The test trees give the same order and almost the same sizes. We chose the log model on the cross-validation; the test run only confirms it. The test trees also stop at 48.1 cm, so they cannot say which model is right for the thicker district trees.
 
 #figure(
+  placement: none,
   table(columns: (auto, auto, auto), align: (left, right, right),
     hl[], table.header([*Model*], [*CV RMSE (kg)*], [*Test RMSE (kg)*]), hl[],
     [Mean baseline], [401.9], [390.9],
@@ -123,17 +106,14 @@ After these steps the three files have 3,667, 540 and 600 rows. @tab-stats summa
   caption: [Biomass RMSE on unseen trees. CV: average of 10 runs of 5-fold CV on the 540 training trees. Test: 180 held-out felled trees.],
 ) <tab-bio>
 
-#figure(image("/figures/report_timber_b_cv.png", width: 100%),
-  caption: [Left: 5-fold CV RMSE of the log model with one site property added (dots: folds, bars: SD over folds, dashed: no property). Right: CV RMSE of the three models ("log" = log model + altitude).]) <fig-cv>
+#figure(image("/figures/report_timber_bc_site_extrapolation.png", width: 100%), placement: none,
+  caption: [(a) 5-fold CV RMSE of the log model with one site property added; dots: the five folds, bars: SD over the folds, dashed: without a site property. (b) Predicted biomass of all 3,667 district trees against diameter, with the measured biomass of the felled trees. The models agree up to 48.1 cm and diverge after it.]) <fig-bc>
 
-*Step 4: extrapolation and the random forest.* 383 district trees (10.4%) lie outside the range of the felled trees: 366 are thicker than 48.1 cm (up to 78.5 cm) and 106 are taller than 39.7 m. Inside the range, the log model and the forest agree. Beyond it they split (@fig-extra). The forest goes flat at about 1,700 kg, because it can only average trees it has seen. The log model keeps rising to more than 6,000 kg. The test trees also end at 48.1 cm, so no data can decide between them. We trust the log model there because the power law has a physical meaning, and a 78 cm tree weighing the same as a 48 cm tree is not plausible. This is a judgement, not a measurement.
+Inside the felled range the two models agree. Past the thickest felled tree they split (@fig-bc b). *The random forest does not extrapolate:* each of its leaves holds the average of felled trees it has seen, so for a tree thicker than any felled tree it can only return the average of the largest ones. It goes flat at about 1,700 kg. The log model keeps rising, past 6,000 kg. We trust the log model there: the power law has a physical meaning, and a 78 cm tree weighing the same as a 48 cm tree is not plausible. That is a judgement, not a measured error.
 
-#figure(image("/figures/report_timber_c_extrapolation.png", width: 100%),
-  caption: [Predicted biomass of all 3,667 district trees against diameter, for both models. Black: felled trees with their measured biomass.]) <fig-extra>
+*Result.* With V = biomass × CHF 0.19/kg, the district holds 2,706,794 kg worth *CHF 514,291* (mean CHF 140 per tree, median CHF 97.5, range CHF 7.7–1,171). The 383 extrapolated trees carry CHF 165,008, 32.1% of the total. With the forest they would be worth CHF 117,171, about CHF 48,000 less (9% of the total). Inside the range the two totals agree (CHF 349,000 and 354,000). There the typical error is 109 kg, about CHF 21 per tree.
 
-*Result.* With V = biomass × CHF 0.19/kg, the district holds 2,706,794 kg worth *CHF 514,291* (mean CHF 140 per tree, median CHF 97.5, range CHF 7.7–1,171). The 383 extrapolated trees carry CHF 165,008 (32.1%). With the forest they would be worth only CHF 117,171, a difference of CHF 48,000 or 9% of the total. Inside the range, both models give the same total (CHF 349,000 vs. 354,000). There the typical error is 109 kg ≈ CHF 21 per tree, and independent errors would largely cancel in the total.
-
-#disc[Choosing by cross-validation matters. Training RMSE can only fall when a column is added, while CV showed that no site property really helps. We are least sure about the 383 trees beyond the felled range. Their biomass rests on the assumption that the power law continues, they carry a third of the value, and the test data cannot check them.]
+#disc[We learned that the power law fits far better than a straight line, and that a random forest cannot extrapolate: beyond 48.1 cm it stays flat at about 1,700 kg and would undervalue the thickest trees by about CHF 48,000. We are least sure about those 383 trees beyond the felled range: their biomass assumes the power law continues, they carry a third of the value, and neither the cross-validation nor the test trees can check them. The choice of altitude is also weak, since no site property gained more than the variation from fold to fold.]
 
 = Infestation probability
 
@@ -216,28 +196,28 @@ After these steps the three files have 3,667, 540 and 600 rows. @tab-stats summa
 
 = test/ compared with train/
 
-We used `test/` once, after the pipeline was final. Models were fitted on `train/` and not changed afterwards. The test set has 180 felled and 200 inspected trees (49.0% infested) after cleaning.
+We used `test/` once, after the pipeline was final (script `src/final_evaluation.py`). The models were fitted on all of `train/`, saved to `models/` and not changed afterwards. After cleaning, `test/` has 180 felled and 200 inspected trees (49.0% infested). On `train/` we repeated the 5-fold cross-validation 10 times (seeds 0–9, stratified folds for the classifier), which gives 50 folds. On `test/` each number was computed once.
 
 #figure(
   table(columns: (auto, auto, auto, auto), align: (left, right, right, right), column-gutter: 6pt,
-    hl[], table.header([*Number*], [*`train/`: mean ± SD*], [*`test/`*], [*Distance in SD*]), hl[],
-    [Biomass RMSE], [108.7 ± 12.7 kg], [109.0 kg], [+0.03],
-    [AUC], [0.875 ± 0.023], [0.914], [+1.71],
-    [Log-loss], [0.453 ± 0.039], [0.374], [−2.04], hl[]),
-  caption: [Test values against 10 × 5-fold CV on `train/` (50 folds; RepeatedKFold / RepeatedStratifiedKFold, seed 0). Biomass: log model + altitude. AUC and log-loss: logistic regression + neighbour share. Distance = (test − mean) / SD.],
+    hl[], table.header([*Number*], [*`train/`: mean ± SD (50 folds)*], [*`test/`*], [*Distance in SD*]), hl[],
+    [Biomass RMSE], [108.6 ± 14.7 kg], [109.0 kg], [+0.0],
+    [AUC], [0.875 ± 0.032], [0.914], [+1.2],
+    [Log-loss], [0.454 ± 0.059], [0.374], [−1.4], hl[]),
+  caption: [Test values against 10 × 5-fold CV on `train/`. Biomass: log model + altitude. AUC and log-loss: logistic regression + neighbour share (k = 66). SD over the 50 folds (n − 1). Distance = (test − mean) / SD.],
 ) <tab-test>
 
-The biomass RMSE matches almost exactly. The infestation model is *better* on `test/` than in CV, and its log-loss lies just over two SDs away. We think this comes from the neighbour feature. In CV, the neighbours of a validation tree come from 480 training trees. For a test tree they come from all 600 inspected trees, so the neighbour share is estimated from closer trees. The models without neighbours support this: the plain logistic regression lies within one SD on `test/` (AUC +0.81, log-loss −0.93 SD), while the kNN alone also improves strongly (log-loss −1.85 SD). So the CV numbers somewhat underestimate the final model, which was fitted on all 600 trees. With only 200 test trees, part of the gap may also be chance. A better test result does not point to a bug, which would make the test result worse.
+All three numbers lie within two SDs of the cross-validation mean, so nothing needs an explanation and we see no sign of a bug (a bug would more likely make `test/` worse). The biomass RMSE matches almost exactly. The infestation model is somewhat *better* on `test/` than in cross-validation. We see two possible reasons. First, `test/` has only 200 inspected trees, so its AUC and log-loss are noisy, and it may simply be an easier sample: the plain logistic regression and the kNN alone also improve (AUC +0.6 and +1.3 SD, log-loss −0.7 and −1.3 SD). Second, in cross-validation a validation tree has the neighbours of 480 training trees, while a test tree has those of all 600, so its neighbour share is based on closer trees. The data cannot separate the two. The final script also ran on `test/district_trees.csv` without any manual step: 3,666 trees (113 exact duplicates removed, as in `train/`), 291 trees to fell and 60 to check.
 
 = Limitations
 
 - *Extrapolated biomass.* 10% of the trees, holding 32% of the value, lie beyond the largest felled tree. Big trees also have the lowest break-even probability, so they dominate both lists: T469810, first on the check list, is 71 cm thick. _Next:_ weigh a few felled trees above 50 cm.
 - *Unrepresentative sample.* The inspected trees cluster at the district edges and at low altitude. Calibration holds only for trees like them, and Step 1 assumes random selection within each group. _Next:_ inspect trees in the central and eastern part.
 - *Fixed numbers from outside.* The district share (aerial survey) and the bore-dust sensitivity are treated as exact, yet the what-if shows the result depends strongly on the district share, and the sensitivity probably varies with weather and bark (Section 6).
-- *Cleaning rules.* The factor-10 thresholds (10, 60 and 100) and the per-file height fit are tuned to `train/`. A new kind of error, or a real 9 cm tree, would be handled wrongly. Rows with an unknown category are dropped, which would remove a tree from the felling list.
+- *Cleaning rules.* The factor-10 thresholds (10, 60 and 100) and the per-file height fit are tuned to `train/`. A new kind of error, or a real 9 cm tree, would be handled wrongly. About 14% of the heights are estimated from the diameter, which adds error to V and p of those trees that our lists do not show.
 - *Selection on the same data.* k = 66, the distance weights and `altitude_m` were chosen by CV on the trees used to evaluate them, so the CV scores are slightly optimistic. Exp of a log prediction estimates the median biomass, which underestimates the mean by about 1.2%.
 - *No spatial or temporal dynamics.* The model does not know where beetles will fly next. A tree next to many felled infested trees keeps its p.
 
 = AI use
 
-_[To be completed by the team. Draft:]_ We used the Cursor AI assistant for: explaining class concepts while planning (cross-validation, regularisation, Bayes' rule in odds form); drafting and debugging Python code for cleaning, models and plots, which we reviewed and changed step by step; checking numbers in our notes against the code output; making the report figures at print size; and drafting parts of the report text, which we edited. All modelling decisions are ours and are written down in our project notes together with the evidence that led to them.
+We used AI coding agents in Cursor. The code of the whole pipeline (cleaning, models, Bayes correction, decision rule, `predict.py`) and the figures were written by the agents, for speed and quality. The report text was also written with them, for its presentation. We went through the entire project step by step. We understand all parts of the code and the reasons behind every decision, and we can explain and defend them in the oral exam.

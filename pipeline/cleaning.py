@@ -62,9 +62,18 @@ neighbor_count = 5
 # ---------------------------------------------------------------
 # 1. Categories
 # ---------------------------------------------------------------
-# TODO: these files have no missing category values. If some appear, predict the category from the other columns instead of dropping the row.
+# A value outside the allowed list gets the most common value of its column, so that no tree disappears
+# from felling_list.csv. Only an unclear infested label drops the row: that is the target, and the file
+# it is in (inspected_trees.csv) is not a list of trees to decide on. train/ and test/ have no such values.
 def drop_unlisted_rows(df, column, allowed):
     return df.loc[df[column].isin(allowed)].copy()
+
+def fill_unlisted_with_most_common(df, column, allowed):
+    valid = df[column].isin(allowed)
+    if valid.any() and not valid.all():
+        df[column] = df[column].astype("object")
+        df.loc[~valid, column] = df.loc[valid, column].mode().iat[0]
+    return df
 
 def normalize_infested(df):
     if "infested" not in df:
@@ -77,13 +86,13 @@ def normalize_crew(df):
     if "crew" not in df:
         return df
     df["crew"] = df["crew"].astype("string").str.strip().str.upper()
-    return drop_unlisted_rows(df, "crew", normalized_crews)
+    return fill_unlisted_with_most_common(df, "crew", normalized_crews)
 
 def normalize_survey_batch(df):
     if "survey_batch" not in df:
         return df
     df["survey_batch"] = df["survey_batch"].astype("string").str.strip()
-    return drop_unlisted_rows(df, "survey_batch", normalized_survey_batches)
+    return fill_unlisted_with_most_common(df, "survey_batch", normalized_survey_batches)
 
 def normalize_aspect(df):
     if "aspect" not in df:
@@ -91,7 +100,7 @@ def normalize_aspect(df):
     letter_to_aspect = {"n": "north", "e": "east", "s": "south", "w": "west"}
     first_letter = df["aspect"].astype("string").str.strip().str.lower().str[0]
     df["aspect"] = first_letter.map(letter_to_aspect)
-    return drop_unlisted_rows(df, "aspect", normalized_aspects)
+    return fill_unlisted_with_most_common(df, "aspect", normalized_aspects)
 
 def normalize_bore_dust(df):
     # one spelling: "found" / "not found". Empty means "not checked" and is valid, so rows are never
@@ -240,6 +249,5 @@ def encode_bore_dust(df):
     return df
 
 def clean_district(path):
-    # TODO: make sure no tree_id of the input is lost (rows dropped for an unlisted category or a
-    # duplicate location would be missing in felling_list.csv)
+    # no tree_id is lost: only exact duplicates (same tree_id or same place) are removed
     return encode_bore_dust(clean_dataframe(pd.read_csv(path)))

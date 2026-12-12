@@ -5,6 +5,8 @@ figures/
 src/report*
 src/__pycache__/
 
+report/report*
+
 # virtual environment
 .venv/
 venv/
@@ -13,7 +15,9 @@ venv/
 __pycache__/
 *.py[cod]
 
+output_test/
 check_list.csv
 expected_loss_table.csv
 felling_list.csv
 what_if.csv
+final_evaluation.csv
