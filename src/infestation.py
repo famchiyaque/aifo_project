@@ -37,6 +37,7 @@ from sklearn.calibration import calibration_curve
 root = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(root))
 figures_dir = root / "figures"
+figures_dir.mkdir(exist_ok=True)
 
 from pipeline.infestation import (  # noqa: E402,F401
     CATEGORICAL_FEATURES,
