@@ -8,7 +8,7 @@ from sklearn.linear_model import LinearRegression
 from sklearn.metrics import mean_squared_error
 from sklearn.model_selection import KFold
 
-# path to the team13 root
+# path to the project root
 root = Path(__file__).resolve().parent.parent
 
 INPUTS = ["diameter_cm", "height_m"]

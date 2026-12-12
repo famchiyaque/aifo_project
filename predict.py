@@ -1,8 +1,8 @@
 """
 Usage:   uv run predict.py <district file> <facts file>
-Example: uv run predict.py ../test/district_trees.csv ../facts.yaml
+Example: uv run predict.py train/district_trees.csv facts.yaml
 
-Writes felling_list.csv and check_list.csv into this folder (plus expected_loss_table.csv
+Writes felling_list.csv and check_list.csv into the project folder (plus expected_loss_table.csv
 and what_if.csv for report section 7). All the work is in the pipeline/ package.
 """
 import sys

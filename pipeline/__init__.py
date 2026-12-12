@@ -12,4 +12,4 @@ The pipeline, one module per phase. predict.py only calls pipeline.run.run().
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-MODELS_DIR = ROOT / "models"  # saved models (TODO: written by the code that fits them)
+MODELS_DIR = ROOT / "models"  # saved models, written by src/final_evaluation.py

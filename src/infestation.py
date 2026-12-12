@@ -2,7 +2,8 @@
 Task: predict infestation probability for every district tree.
 Steps: load + checks, logistic regression (odds ratios), cross-validation,
 calibration, kNN on the coordinates, kNN feature for the logistic regression,
-model evaluation, district predictions. Choosing the final model is left open.
+model evaluation, district predictions. The final model is the logistic regression with
+the neighbour feature (k = 66, distance weights); src/final_evaluation.py fits and saves it.
 """
 
 # ---------------------------------------------------------------

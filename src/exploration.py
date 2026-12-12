@@ -9,7 +9,7 @@ import matplotlib.pyplot as plt
 from pathlib import Path
 
 
-# path to the team13 root
+# path to the project root
 root = Path(__file__).resolve().parent.parent
 # cleaned data, written by src/cleaner.py (run it first)
 data_dir = root / "cleaned" / "train"

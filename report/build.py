@@ -1,4 +1,4 @@
-"""Compiles report.typ to report.pdf. From team13/:  uv run --no-project --with typst python report/build.py"""
+"""Compiles report.typ to report.pdf. From the project folder:  uv run --no-project --with typst python report/build.py"""
 from pathlib import Path
 
 import typst

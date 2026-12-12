@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pandas as pd
 
-# path to the team13 root
+# path to the project root
 root = Path(__file__).resolve().parent.parent
 cleaned_dir = root / "cleaned"
 sys.path.insert(0, str(root))
