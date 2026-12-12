@@ -2,6 +2,8 @@ import pandas as pd
 import numpy as np
 from pandas.io.stata import is_numeric_dtype
 import seaborn as sns
+import matplotlib
+matplotlib.use("Agg")  # save the figures to files instead of opening windows
 import matplotlib.pyplot as plt
 # import sklearn 
 from pathlib import Path
@@ -9,7 +11,23 @@ from pathlib import Path
 
 # path to the team13 root
 root = Path(__file__).resolve().parent.parent
-csv_path = root / "train" / "inspected_trees.csv"
+# cleaned data, written by src/cleaner.py (run it first)
+data_dir = root / "cleaned" / "train"
+figures_dir = root / "figures"
+figures_dir.mkdir(exist_ok=True)
+
+# axis labels with units
+labels = {
+    "east": "East (m)",
+    "north": "North (m)",
+    "altitude_m": "Altitude (m)",
+    "spruce_share": "Spruce share (%)",
+    "water_deficit_mm": "Water deficit (mm)",
+    "diameter_cm": "Diameter (cm)",
+    "height_m": "Height (m)",
+    "biomass_kg": "Biomass (kg)",
+    "survey_batch": "Survey batch",
+}
 
 
 # Plot:
@@ -23,9 +41,11 @@ def summarize(df, column):
     series = df[column]
     print()
     print(series.name)
+    print("count", series.count())
     print("missing", series.isna().sum())
-    if pd.api.types.is_numeric_dtype(series):
+    if pd.api.types.is_numeric_dtype(series) and not pd.api.types.is_bool_dtype(series):
         print("mean", series.mean())
+        print("std", series.std())
         print("median", series.median())
         print("min", series.min())
         print("max", series.max())
@@ -43,8 +63,9 @@ def summarize(df, column):
 
 
 def plot_numeric_columns(filename):
-    df = pd.read_csv(root / "train" / filename)
-    numeric = df.select_dtypes("number")
+    df = pd.read_csv(data_dir / filename)
+    # survey_batch is a category, not a number
+    numeric = df.select_dtypes("number").drop(columns="survey_batch")
     ncols = 3
     nrows = -(-len(numeric.columns) // ncols)
     fig, axes = plt.subplots(nrows, ncols, figsize=(12, 3 * nrows), squeeze=False)
@@ -52,71 +73,104 @@ def plot_numeric_columns(filename):
 
     for ax, name in zip(axes, numeric.columns):
         sns.histplot(data=df, x=name, ax=ax)
+        ax.set_xlabel(labels[name])
+        ax.set_ylabel("Number of trees")
+        if name in ("east", "north"):
+            ax.ticklabel_format(axis="x", style="plain", useOffset=False)
+            ax.tick_params(axis="x", labelrotation=30)
 
     for ax in axes[len(numeric.columns):]:
         ax.set_visible(False)
 
     fig.suptitle(filename)
     fig.tight_layout()
-    plt.show()
+    fig.savefig(figures_dir / f"histograms_{filename.removesuffix('.csv')}.png", dpi=200)
+    plt.close(fig)
 
 
 def plot_biomass():
     file = "felled_trees.csv"
-    df = pd.read_csv(root / "train" / file)
+    df = pd.read_csv(data_dir / file)
 
-    plt.figure()
-    sns.scatterplot(df, x='diameter_cm', y='biomass_kg')
-    plt.figure()
-    sns.scatterplot(df, x='height_m', y='biomass_kg')
-    plt.show()
+    fig, axes = plt.subplots(1, 2, figsize=(11, 4))
+    for ax, x in zip(axes, ["diameter_cm", "height_m"]):
+        sns.scatterplot(df, x=x, y="biomass_kg", s=15, ax=ax)
+        ax.set_xlabel(labels[x])
+        ax.set_ylabel(labels["biomass_kg"])
+    fig.tight_layout()
+    fig.savefig(figures_dir / "biomass_vs_diameter_height.png", dpi=200)
+    plt.close(fig)
 
 def map_inspected_trees():
     file = "inspected_trees.csv"
-    df = pd.read_csv(root / "train" / file)
+    df = pd.read_csv(data_dir / file)
 
-    plt.figure()
+    fig, ax = plt.subplots(figsize=(8, 7))
     sns.scatterplot(
         data=df,
         x="east",
         y="north",
         hue="infested",
-        palette="Set1"
+        palette={False: "tab:blue", True: "tab:orange"},
+        s=20,
+        ax=ax,
     )
-    plt.show()
+    ax.set_xlabel(labels["east"])
+    ax.set_ylabel(labels["north"])
+    ax.ticklabel_format(style="plain", useOffset=False)
+    ax.set_aspect("equal")  # 1 m east = 1 m north
+    fig.tight_layout()
+    fig.savefig(figures_dir / "map_inspected_trees.png", dpi=200)
+    plt.close(fig)
 
 def plot_infested_correlations():
     file = "inspected_trees.csv"
-    df = pd.read_csv(root / "train" / file)
-    corr = df.select_dtypes("number").corr()
+    df = pd.read_csv(data_dir / file)
+    corr = df.select_dtypes("number").drop(columns="survey_batch").corr()
 
-    plt.figure(figsize=(8, 6))
-    sns.heatmap(corr, annot=True, cmap="vlag", vmin=-1, vmax=1)
-    plt.title(file)
-    plt.tight_layout()
-    plt.show()
+    fig, ax = plt.subplots(figsize=(8, 6))
+    sns.heatmap(corr, annot=True, fmt=".2f", cmap="vlag", vmin=-1, vmax=1, ax=ax,
+                cbar_kws={"label": "Pearson correlation"})
+    ax.set_title(file)
+    fig.tight_layout()
+    fig.savefig(figures_dir / "correlations_inspected.png", dpi=200)
+    plt.close(fig)
 
 def plot_infested_boxplots():
-    df = pd.read_csv(root / "train" / "inspected_trees.csv")
-    cols = ["diameter_cm", "height_m", "altitude_m", "spruce_share", "water_deficit_mm"]
+    df = pd.read_csv(data_dir / "inspected_trees.csv")
+    cols = ["east", "north", "diameter_cm", "height_m", "altitude_m", "spruce_share", "water_deficit_mm"]
     ncols = 3
-    nrows = -(-len(cols) // ncols)
+    nrows = -(-(len(cols) + 1) // ncols)
     fig, axes = plt.subplots(nrows, ncols, figsize=(12, 3 * nrows), squeeze=False)
     axes = axes.flatten()
 
     for ax, name in zip(axes, cols):
-        sns.boxplot(data=df, x="infested", y=name, order=["no", "yes"], ax=ax)
+        # after cleaning, infested is True / False
+        sns.boxplot(data=df, x="infested", y=name, order=[False, True], hue="infested",
+                    palette={False: "tab:blue", True: "tab:orange"}, legend=False, ax=ax)
+        ax.set_xlabel("Infested")
+        ax.set_ylabel(labels[name])
+        if name in ("east", "north"):
+            ax.ticklabel_format(axis="y", style="plain", useOffset=False)
 
-    for ax in axes[len(cols):]:
+    # aspect is a category: number of healthy and infested trees per aspect
+    ax = axes[len(cols)]
+    sns.countplot(data=df, x="aspect", hue="infested", order=["north", "east", "south", "west"],
+                  palette={False: "tab:blue", True: "tab:orange"}, ax=ax)
+    ax.set_xlabel("Aspect")
+    ax.set_ylabel("Number of trees")
+
+    for ax in axes[len(cols) + 1:]:
         ax.set_visible(False)
 
     fig.tight_layout()
-    plt.show()
+    fig.savefig(figures_dir / "boxplots_infested_vs_healthy.png", dpi=200)
+    plt.close(fig)
 
 def main():
     files = ['inspected_trees.csv', 'district_trees.csv', 'felled_trees.csv']
     for file in files:
-        df = pd.read_csv(root / "train" / file)
+        df = pd.read_csv(data_dir / file)
         print(file, "rows", len(df))
         for column in df.columns:
             summarize(df, column)
@@ -124,9 +178,11 @@ def main():
     for file in files:
         plot_numeric_columns(file)
 
-    # plot_biomass()
-    # map_inspected_trees()
-    # plot_infested_correlations()
-    # plot_infested_boxplots()
+    plot_biomass()
+    map_inspected_trees()
+    plot_infested_correlations()
+    plot_infested_boxplots()
 
-main()
+
+if __name__ == "__main__":
+    main()
