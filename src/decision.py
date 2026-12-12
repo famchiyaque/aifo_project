@@ -9,7 +9,11 @@ Reads (run cleaner.py, biomass.py, infestation.py and correction.py first):
     cleaned/train/district_probabilities_corrected.csv      p_model, p (to cross-check)
 
 Writes:
+    felling_list.csv, check_list.csv      in the project root (numbers unrounded)
+    expected_loss_table.csv, what_if.csv  in the project root
     figures/decision_map.png
+
+Note: predict.py writes the same files for the district file it is given, so the last run wins.
 
 Usage:  python src/decision.py
 """
@@ -33,6 +37,7 @@ from pipeline.cleaning import encode_bore_dust  # noqa: E402
 from pipeline.decision import (  # noqa: E402
     decide, expected_loss_table, expected_net_saving, make_check_list, what_if)
 from pipeline.facts import load_facts  # noqa: E402
+from pipeline.outputs import write_check_list, write_felling_list, write_report_tables  # noqa: E402
 
 
 # ---------------------------------------------------------------
@@ -73,27 +78,61 @@ def print_felling(decided, facts):
     print(f"smallest net saving of a felled tree: {felled['net_saving'].min():.2f} CHF")
 
 
+def print_table(title, columns, rows, rule_before=()):
+    """Aligned table: first column left, the others right. rows: lists of strings.
+    A line is drawn above every row whose index is in rule_before."""
+    widths = [max(len(str(c)), *(len(r[i]) for r in rows)) for i, c in enumerate(columns)]
+
+    def line(cells):
+        parts = [str(cells[0]).ljust(widths[0])] + [str(c).rjust(w) for c, w in zip(cells[1:], widths[1:])]
+        return "  " + "  ".join(parts)
+
+    rule = "  " + "  ".join("-" * w for w in widths)
+    print(f"\n{title}")
+    print(line(columns))
+    print(rule)
+    for i, row in enumerate(rows):
+        if i in rule_before:
+            print(rule)
+        print(line(row))
+    print(rule)
+
+
 def print_loss_table(decided, facts):
     table = expected_loss_table(decided, facts)
-    print("\nexpected-loss table:")
-    print(table.to_string(index=False, float_format=lambda v: f"{v:,.1f}"))
+    rows = [[r["box"], f"{r['expected_trees']:,.1f}", f"{r['pct_of_trees']:.1f}",
+             f"{r['expected_loss']:,.0f}", f"{r['pct_of_loss']:.1f}"] for _, r in table.iterrows()]
+    print_table("Expected-loss table of the felling list",
+                ["Box", "Expected trees", "% of trees", "Expected loss (CHF)", "% of loss"],
+                rows, rule_before={len(rows) - 1})
     boxes = table[table["box"] != "Total"]
     top = boxes.loc[boxes["expected_loss"].idxmax()]
-    print(f"largest box: {top['box']} with {top['pct_of_loss']:.1f}% of the expected loss")
+    print(f"  Largest box: {top['box']} with {top['pct_of_loss']:.1f}% of the expected loss.")
 
 
 def print_check_list(check_list):
     print(f"\ncheck list: {len(check_list)} trees, total value of the checks {check_list['value'].sum():,.2f} CHF")
-    print(check_list.head(10).to_string(index=False))
-    print(f"(for the tree diagram: python src/correction.py {check_list['tree_id'].iloc[0]})")
+    rows = [[str(i + 1), r["tree_id"], f"{r['value']:.2f}"] for i, r in check_list.head(10).iterrows()]
+    print_table("Top 10 of the check list (full list in check_list.csv)",
+                ["Rank", "tree_id", "Value of check (CHF)"], rows)
+    print(f"  (for the tree diagram: python src/correction.py {check_list['tree_id'].iloc[0]})")
 
 
-def print_what_if(scenarios, changes):
-    print("\nwhat-if questions (models not refitted, K unchanged):")
-    print(scenarios.to_string(index=False, float_format=lambda v: f"{v:,.2f}"))
-    for name, part in changes.groupby("scenario"):
-        print(f"  {name}: joins {int((part['change'] == 'joins').sum())}, "
-              f"leaves {int((part['change'] == 'leaves').sum())}")
+def print_what_if(decided, scenarios, changes):
+    base_saving = expected_net_saving(decided)
+    rows = [["Base case (facts.yaml)", f"{int(decided['fell'].sum()):,}", "-", "-",
+             f"{base_saving:,.0f}", "-"]]
+    for _, r in scenarios.iterrows():
+        rows.append([r["scenario"], f"{int(r['n_felled']):,}", f"{int(r['n_joined']):,}",
+                     f"{int(r['n_left']):,}", f"{r['net_saving_new_list']:,.0f}",
+                     f"{r['net_saving_new_list'] - base_saving:+,.0f}"])
+    print_table("What-if questions (models not refitted, K unchanged)",
+                ["Scenario", "Trees felled", "Join list", "Leave list", "Net saving (CHF)", "vs base (CHF)"],
+                rows, rule_before={1})
+    print("  Net saving of each scenario is computed with that scenario's own probabilities.")
+    for _, r in scenarios.iterrows():
+        print(f"  {r['scenario']}: the base list would only save "
+              f"{r['net_saving_old_list_under_new_numbers']:,.0f} CHF under the new numbers.")
 
 
 # ---------------------------------------------------------------
@@ -135,8 +174,12 @@ if __name__ == "__main__":
     check_list = make_check_list(decided, facts)
     print_check_list(check_list)
     scenarios, changes = what_if(district, facts, sample_share, decided)
-    print_what_if(scenarios, changes)
+    print_what_if(decided, scenarios, changes)
 
+    write_felling_list(decided)
+    write_check_list(check_list)
+    write_report_tables(expected_loss_table(decided, facts), scenarios)
     plot_map(decided, check_list)
-    print(f"\nsaved {figures_dir / 'decision_map.png'}")
+    print(f"\nsaved {root / 'felling_list.csv'}, {root / 'check_list.csv'}, "
+          f"expected_loss_table.csv, what_if.csv and {figures_dir / 'decision_map.png'}")
     plt.show()
