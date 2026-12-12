@@ -17,7 +17,7 @@ The optional tree_id picks the tree for the tree diagram. Task 5 should pass a
 tree from the check list. Without it, a placeholder tree is used (see
 pick_diagram_tree).
 
-The formulas are not written twice: they are imported from predict.py, so the
+The formulas are not written twice: they are imported from pipeline/bayes.py, so the
 final script and this report step always compute the same p_prior and p.
 """
 
@@ -36,7 +36,9 @@ figures_dir = root / "figures"
 cleaned_dir = root / "cleaned" / "train"
 sys.path.insert(0, str(root))  # so predict.py can be imported
 
-from predict import compute_p, compute_p_prior, load_facts, normalize_bore_dust  # noqa: E402
+from pipeline.bayes import compute_p, compute_p_prior  # noqa: E402
+from pipeline.cleaning import encode_bore_dust  # noqa: E402
+from pipeline.facts import load_facts  # noqa: E402
 
 
 # ---------------------------------------------------------------
@@ -55,7 +57,7 @@ def load_inputs():
     df = district.merge(probs[["tree_id", "p_model"]], on="tree_id", how="left", validate="one_to_one")
     if df["p_model"].isna().any():
         raise ValueError(f"{df['p_model'].isna().sum()} district trees have no p_model")
-    df["bore_dust"] = normalize_bore_dust(df["bore_dust"])
+    df = encode_bore_dust(df)  # text -> True / False / NaN (spelling was fixed by cleaner.py)
     return facts, sample_share, df
 
 
